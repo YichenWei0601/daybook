@@ -1,12 +1,29 @@
-import { dateParts, formatDate, formatMonthDay, formatMonthDayYear, pad2, todayString } from '@daily/core/dates';
+import {
+  dateParts,
+  formatDate,
+  formatMonthDay,
+  formatMonthDayYear,
+  formatMonthYear,
+  formatMonthYearShort,
+  pad2,
+  todayString,
+} from '@daily/core/dates';
 import type { PostDraftMeta, PostFull, PostMeta } from '../../shared/types';
 
-export { dateParts, formatDate, formatMonthDay, formatMonthDayYear, todayString };
+export {
+  dateParts,
+  formatDate,
+  formatMonthDay,
+  formatMonthDayYear,
+  formatMonthYear,
+  formatMonthYearShort,
+  todayString,
+};
 
-export function displayTitle(meta: { title?: string; date?: string }): string {
+export function displayTitle(meta: { title?: string; date?: string }, lang = 'en'): string {
   const title = String(meta.title || '').trim();
   if (title) return title;
-  return formatMonthDay(meta.date || todayString()) || 'Untitled';
+  return formatMonthDay(meta.date || todayString(), lang) || 'Untitled';
 }
 
 export function draftMetaFromPost(post: PostFull): PostDraftMeta {
@@ -29,11 +46,12 @@ export function metaFromPostFull(post: PostFull): PostMeta {
 }
 
 export function groupByMonth<T extends { date: string }>(
-  posts: T[]
+  posts: T[],
+  lang = 'en'
 ): { key: string; year: number; monthName: string; posts: T[] }[] {
   const groups: { key: string; year: number; monthName: string; posts: T[] }[] = [];
   for (const post of posts) {
-    const parts = dateParts(post.date);
+    const parts = dateParts(post.date, lang);
     if (!parts) continue;
     const key = `${parts.year}-${parts.monthPadded}`;
     let group = groups[groups.length - 1];

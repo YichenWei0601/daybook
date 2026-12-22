@@ -6,20 +6,31 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  appPlural,
+  appT,
   buildRoutes,
+  createDailyPost,
+  dailyTemplateBody,
   dateParts,
   formatDate,
   formatMonthDay,
   formatMonthDayYear,
+  formatMonthYear,
+  formatMonthYearShort,
   formatWeekdayDate,
   getTagSlug,
   loadPost,
   loadPosts,
+  normalizeLang,
+  normalizeTheme,
   parseFrontmatter,
   renderMarkdown,
   savePost,
   serializePost,
+  sitePlural,
+  siteT,
   startPreviewServer,
+  writeSiteConfig,
   dayOfYear,
   daysInYear,
 } from '@daily/core';
@@ -184,7 +195,7 @@ const answer = 42;
   assert.equal(headings.length, 3);
   assert.deepEqual(headings.map((h) => h.slug), ['first-section-hello', 'subsection', 'first-section-hello-2']);
   assert.match(html, /<blockquote class="callout callout-warning">/);
-  assert.match(html, /<div class="callout-title">Warning<\/div>/);
+  assert.match(html, /<div class="callout-title" data-i18n="callout.warning">Warning<\/div>/);
   assert.match(html, /class="task-list-item-checkbox" checked type="checkbox"/);
   assert.match(html, /class="task-list-item-checkbox" type="checkbox"/);
   assert.match(html, /<mark>highlight<\/mark>/);
@@ -193,7 +204,7 @@ const answer = 42;
   assert.match(html, /<img src="\/daily\/images\/2026\/12\/pic\.png" alt="Sample" loading="lazy" decoding="async">/);
   assert.match(html, /<div class="code-block" data-lang="js">/);
   assert.match(html, /<code class="hljs language-js">/);
-  assert.match(html, /data-copy-code>Copy<\/button>/);
+  assert.match(html, /data-copy-code data-i18n="code.copy">Copy<\/button>/);
   assert.match(html, /class="footnotes"/);
 
   const custom = renderMarkdown('![Image](/images/a.png)', {
@@ -238,7 +249,7 @@ test('buildRoutes renders base-aware links, feeds, search, tags and drafts', () 
   assert.ok(map.has('/robots.txt'));
 
   const home = map.get('/').html;
-  assert.match(home, /<html lang="en">/);
+  assert.match(home, /<html lang="en" data-lang="en">/);
   assert.match(home, /href="\/daily\/assets\/site\.css\?v=/);
   assert.match(home, /href="\/daily\/posts\/2026-12-20\/"/);
   assert.match(home, /data-search-index="\/daily\/search\.json"/);
@@ -364,6 +375,9 @@ test('static site build honors BASE_PATH, SITE_ORIGIN and SITE_REPO_URL', () => 
     BASE_PATH: '/daily/',
     SITE_ORIGIN: 'https://user.github.io',
     SITE_REPO_URL: 'https://github.com/user/daily',
+    // Build from the sample entries under tests/fixtures; the shipped content/
+    // folder starts empty.
+    DAILY_CONTENT_DIR: path.join(here, 'fixtures', 'content'),
   };
   const output = execFileSync(process.execPath, ['site/build.mjs'], {
     cwd: projectRoot,
@@ -399,17 +413,200 @@ test('static site build honors BASE_PATH, SITE_ORIGIN and SITE_REPO_URL', () => 
   assert.match(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'), /href="\/assets\/site\.css\?v=/);
 });
 
-test('real content directory parses cleanly and keeps drafts out of the public site', () => {
+test('Chinese dates, language helpers and templates localize correctly', () => {
+  const parts = dateParts('2026-12-22', 'zh');
+  assert.equal(parts.weekday, '星期二');
+  assert.equal(parts.weekdayShort, '周二');
+  assert.equal(parts.monthName, '12月');
+  assert.equal(parts.monthShort, '12月');
+  assert.equal(formatDate('2026-12-22', 'zh'), '2026年12月22日');
+  assert.equal(formatMonthDay('2026-12-22', 'zh'), '12月22日');
+  assert.equal(formatMonthDayYear('2026-12-22', 'zh'), '2026年12月22日');
+  assert.equal(formatWeekdayDate('2026-12-22', 'zh'), '2026年12月22日 星期二');
+  assert.equal(formatMonthYear('2026-12-22', 'zh'), '2026年12月');
+  assert.equal(formatMonthYear('2026-12-22'), 'December 2026');
+  assert.equal(formatMonthYearShort('2026-12-22'), 'Dec 2026');
+  assert.equal(formatMonthYearShort('2026-12-22', 'zh'), '2026年12月');
+
+  assert.equal(normalizeLang('zh-CN'), 'zh');
+  assert.equal(normalizeLang('ZH'), 'zh');
+  assert.equal(normalizeLang('fr'), 'en');
+  assert.equal(normalizeLang(undefined), 'en');
+  assert.equal(normalizeTheme('dark'), 'dark');
+  assert.equal(normalizeTheme('nonsense'), 'system');
+
+  assert.equal(siteT('zh', 'nav.writing'), '文章');
+  assert.equal(siteT('en', 'home.dayOfYear', { day: 356, total: 365 }), 'Day 356 of 365');
+  assert.equal(siteT('zh', 'home.dayOfYear', { day: 356, total: 365 }), '第 356 天 / 共 365 天');
+  assert.equal(siteT('zh', 'missing.key'), 'missing.key');
+  assert.equal(sitePlural('en', 'counts.entry', 1), '1 entry');
+  assert.equal(sitePlural('en', 'counts.entry', 3), '3 entries');
+  assert.equal(sitePlural('zh', 'counts.entry', 3), '3 篇');
+  assert.equal(sitePlural('zh', 'counts.tagUnit', 2), '个标签');
+  assert.equal(appT('zh', 'topbar.publish'), '发布');
+  assert.equal(appT('en', 'topbar.publish'), 'Publish');
+  assert.equal(appPlural('en', 'counts.words', 2), '2 words');
+  assert.equal(appPlural('zh', 'counts.words', 2), '2 字');
+
+  assert.match(dailyTemplateBody('zh'), /今天发生了什么/);
+  assert.match(dailyTemplateBody('en'), /What happened today/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-zh-template-'));
+  const createdZh = createDailyPost(dir, '2026-12-22', { lang: 'zh' });
+  assert.equal(createdZh.created, true);
+  assert.match(createdZh.post.body, /今天发生了什么/);
+  const dirEn = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-en-template-'));
+  const createdEn = createDailyPost(dirEn, '2026-12-22');
+  assert.match(createdEn.post.body, /What happened today/);
+});
+
+test('markdown callouts and copy buttons follow the requested language', () => {
+  const source = '> [!TIP]\n> Bring a notebook.\n\n```js\nconst a = 1;\n```\n';
+  const zh = renderMarkdown(source, { lang: 'zh' });
+  assert.match(zh.html, /<div class="callout-title" data-i18n="callout.tip">提示<\/div>/);
+  assert.match(zh.html, /data-copy-code data-i18n="code.copy">复制<\/button>/);
+  const en = renderMarkdown(source, { lang: 'en' });
+  assert.match(en.html, /<div class="callout-title" data-i18n="callout.tip">Tip<\/div>/);
+  assert.match(en.html, /data-copy-code data-i18n="code.copy">Copy<\/button>/);
+});
+
+test('buildRoutes renders Chinese chrome when site.json lang is zh', () => {
+  const contentDir = makeContentDir();
+  const saved = writeSiteConfig(contentDir, { lang: 'zh-CN', title: '测试日志' });
+  assert.equal(saved.lang, 'zh');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(contentDir, 'site.json'), 'utf8')).lang, 'zh');
+  // writeSiteConfig merges defaults for keys the fixture left out; keep the fixture's copy.
+  writeSiteConfig(contentDir, {
+    title: 'Test Daybook',
+    subtitle: 'Notes from the test.',
+    description: 'Test description',
+    author: 'Tester',
+    footer: 'Footer line',
+    lang: 'zh',
+  });
+
+  const result = buildRoutes({ contentDir, base: '/daily', today: '2026-12-22' });
+  const map = new Map(result.routes.map((route) => [route.path, route]));
+  const home = map.get('/').html;
+  assert.match(home, /<html lang="zh" data-lang="zh">/);
+  assert.match(home, /<title>Test Daybook — Notes from the test\.<\/title>/);
+  assert.match(home, />文章<\/a>/);
+  assert.match(home, />归档<\/a>/);
+  assert.match(home, />标签<\/a>/);
+  assert.match(home, />关于<\/a>/);
+  assert.match(home, /2026年12月22日 星期二/);
+  assert.match(home, /第 356 天 \/ 共 365 天/);
+  assert.match(home, /1 篇/);
+  assert.match(home, /更新于 2026年12月20日/);
+  assert.match(home, /data-lang-choice="zh"/);
+  assert.match(home, /data-i18n="nav.writing">文章</);
+  assert.match(home, /浏览归档/);
+  assert.match(home, /订阅/);
+  assert.match(home, /本站说明/);
+  // Content stays exactly as written, even when the interface is Chinese.
+  assert.match(home, /Published entry/);
+  assert.match(home, /Notes from the test\./);
+  assert.doesNotMatch(home, /Local preview/);
+
+  const post = map.get('/posts/2026-12-20/').html;
+  assert.match(post, />复制<\/button>/);
+  assert.match(post, /data-i18n="callout.note">说明<\/div>/);
+  assert.match(post, /1 分钟阅读/);
+  assert.match(post, /记于 2026年12月20日/);
+  assert.match(post, /返回归档 →/);
+  assert.match(post, /Published entry/);
+
+  const archive = map.get('/archive/').html;
+  assert.match(archive, /<title data-i18n="doc.archive" data-i18n-vars="\{&quot;site&quot;:&quot;Test Daybook&quot;\}">归档 — Test Daybook<\/title>/);
+  assert.match(archive, /data-i18n-date="monthDay">12月20日</);
+
+  const tags = map.get('/tags/').html;
+  assert.match(tags, /<title data-i18n="doc.tags"[^>]*>标签 — Test Daybook<\/title>/);
+  assert.match(tags, /data-i18n-plural="counts.entry" data-i18n-count="1">1 篇</);
+  assert.match(tags, /按主题浏览这本日志。/);
+
+  const tagDetail = map.get('/tags/thinking/').html;
+  assert.match(tagDetail, /1 篇文章，最新在前。/);
+  assert.match(tagDetail, /全部标签/);
+
+  const notFound = map.get('/404.html').html;
+  assert.match(notFound, /<title data-i18n="doc.notFound"[^>]*>页面未找到 — Test Daybook<\/title>/);
+  assert.match(notFound, /这本日志里没有这一页。/);
+
+  const rss = map.get('/rss.xml').body;
+  assert.match(rss, /<language>zh-CN<\/language>/);
+
+  const siteJs = map.get('/assets/site.js').body;
+  assert.match(siteJs, /var SITE_STRINGS = \{/);
+  assert.match(siteJs, /文章/);
+  assert.match(siteJs, /跟随系统/);
+
+  writeSiteConfig(contentDir, { lang: 'en' });
+});
+
+test('real content directory and sample fixtures parse cleanly; drafts stay out of the public site', () => {
+  // The shipped journal may be empty (first day) or hold the user's own entries;
+  // either way every file in it must parse.
   const contentDir = path.join(projectRoot, 'content');
-  const posts = loadPosts(contentDir, { includeDrafts: true });
+  assert.equal(fs.existsSync(path.join(contentDir, 'posts')), true, 'content/posts exists even when empty');
+  for (const post of loadPosts(contentDir, { includeDrafts: true })) {
+    assert.equal(post.parseError, null, `${post.slug} has no frontmatter error`);
+    assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(post.date), true);
+    assert.ok(post.displayTitle.length > 0);
+  }
+
+  // Sample entries live under tests/fixtures/content and never ship in content/.
+  const fixtureDir = path.join(here, 'fixtures', 'content');
+  const posts = loadPosts(fixtureDir, { includeDrafts: true });
   assert.ok(posts.length >= 5);
   for (const post of posts) {
     assert.equal(post.parseError, null, `${post.slug} has no frontmatter error`);
     assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(post.date), true);
     assert.ok(post.displayTitle.length > 0);
-    const full = loadPost(contentDir, post.slug);
+    const full = loadPost(fixtureDir, post.slug);
     assert.ok(full.body.length > 0);
   }
-  const publicPosts = loadPosts(contentDir, { includeDrafts: false });
+  const publicPosts = loadPosts(fixtureDir, { includeDrafts: false });
   assert.equal(publicPosts.some((post) => post.draft), false);
+});
+
+test('a journal with no entries yet renders first-day empty states across the site', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-empty-test-'));
+  fs.mkdirSync(path.join(dir, 'posts'), { recursive: true });
+  // Only the placeholder that keeps the empty directory in Git is present.
+  fs.writeFileSync(path.join(dir, 'posts', '.gitkeep'), '');
+
+  const result = buildRoutes({ contentDir: dir, base: '/daily', origin: 'https://user.github.io', today: '2026-12-22' });
+  assert.equal(result.posts.length, 0);
+  assert.equal(result.tags.length, 0);
+  const map = new Map(result.routes.map((route) => [route.path, route]));
+  assert.equal([...map.keys()].some((routePath) => routePath.startsWith('/posts/')), false, 'no post routes before the first entry');
+  assert.equal(map.has('/about/'), false, 'no About page without about.md');
+  assert.equal(map.get('/').status, undefined);
+
+  const home = map.get('/').html;
+  assert.match(home, /Day 356 of 365/);
+  assert.match(home, /Nothing here yet\./);
+  assert.match(home, /No entries yet — open Daybook and write the first one\./);
+  assert.match(home, /Open the Daybook app and write your first entry\./);
+  assert.match(home, /No tags yet\./);
+  assert.doesNotMatch(home, /Read the latest/);
+  assert.doesNotMatch(home, /Nov 30|Dec 21|Soup/);
+
+  assert.match(map.get('/archive/').html, /No entries yet\./);
+  assert.match(map.get('/tags/').html, /No tags yet\./);
+  assert.deepEqual(JSON.parse(map.get('/search.json').body), []);
+  const rss = map.get('/rss.xml').body;
+  assert.match(rss, /<channel>/);
+  assert.doesNotMatch(rss, /<item>/);
+  const sitemap = map.get('/sitemap.xml').body;
+  assert.doesNotMatch(sitemap, /\/posts\//);
+  assert.match(sitemap, /\/daily\/archive\//);
+
+  // The same first-day journal in Chinese.
+  writeSiteConfig(dir, { lang: 'zh' });
+  const zhHome = new Map(buildRoutes({ contentDir: dir, today: '2026-12-22' }).routes.map((route) => [route.path, route])).get('/').html;
+  assert.match(zhHome, /这里还是空的。/);
+  assert.match(zhHome, /还没有文章——打开 Daybook，写下第一篇吧。/);
+  assert.match(zhHome, /第 356 天 \/ 共 365 天/);
 });

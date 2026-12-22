@@ -3,14 +3,7 @@ import footnote from 'markdown-it-footnote';
 import taskLists from 'markdown-it-task-lists';
 import mark from 'markdown-it-mark';
 import hljs from 'highlight.js/lib/common';
-
-const CALLOUTS = {
-  note: 'Note',
-  tip: 'Tip',
-  important: 'Important',
-  warning: 'Warning',
-  caution: 'Caution',
-};
+import { normalizeLang, sharedT } from './i18n.js';
 
 let mdInstance = null;
 
@@ -73,8 +66,9 @@ function calloutRule(state) {
     if (tokens[i].meta == null) tokens[i].meta = {};
     tokens[i].meta.callout = type;
 
+    const lang = normalizeLang(state.env && state.env.lang);
     const titleToken = new state.Token('html_block', '', 0);
-    titleToken.content = `<div class="callout-title">${CALLOUTS[type]}</div>\n`;
+    titleToken.content = `<div class="callout-title" data-i18n="callout.${type}">${sharedT(lang, `callout.${type}`)}</div>\n`;
     titleToken.block = true;
     tokens.splice(i + 1, 0, titleToken);
     i += 1;
@@ -115,7 +109,7 @@ function resolveImageSrc(src, env) {
   return src;
 }
 
-function renderCodeBlock(str, lang, md) {
+function renderCodeBlock(str, lang, md, renderLang = 'en') {
   const rawLang = String(lang || '').trim().split(/\s+/)[0] || '';
   let highlighted = md.utils.escapeHtml(str);
   let className = 'hljs';
@@ -128,10 +122,11 @@ function renderCodeBlock(str, lang, md) {
     }
   }
   const label = md.utils.escapeHtml(rawLang || 'text');
+  const copyLabel = md.utils.escapeHtml(sharedT(renderLang, 'code.copy'));
   return (
     `<div class="code-block" data-lang="${label}">` +
     `<div class="code-bar"><span class="code-lang">${label}</span>` +
-    `<button type="button" class="code-copy" data-copy-code>Copy</button></div>` +
+    `<button type="button" class="code-copy" data-copy-code data-i18n="code.copy">${copyLabel}</button></div>` +
     `<pre><code class="${className}">${highlighted}</code></pre></div>\n`
   );
 }
@@ -188,13 +183,14 @@ function getMd() {
     return defaultLinkOpen(tokens, idx, options, env, self);
   };
 
-  md.renderer.rules.fence = (tokens, idx) => {
+  md.renderer.rules.fence = (tokens, idx, _options, env) => {
     const token = tokens[idx];
     const lang = token.info ? token.info.trim().split(/\s+/)[0] : '';
-    return renderCodeBlock(token.content, lang, md);
+    return renderCodeBlock(token.content, lang, md, normalizeLang(env && env.lang));
   };
 
-  md.renderer.rules.code_block = (tokens, idx) => renderCodeBlock(tokens[idx].content, '', md);
+  md.renderer.rules.code_block = (tokens, idx, _options, env) =>
+    renderCodeBlock(tokens[idx].content, '', md, normalizeLang(env && env.lang));
 
   md.renderer.rules.table_open = () => '<div class="table-wrap"><table>';
   md.renderer.rules.table_close = () => '</table></div>';
@@ -206,7 +202,7 @@ function getMd() {
 /**
  * Render markdown to HTML.
  * @param {string} source
- * @param {{assetBase?: string, imageResolver?: (src: string) => string, basePath?: string, linkResolver?: (href: string) => string}} [options]
+ * @param {{assetBase?: string, imageResolver?: (src: string) => string, basePath?: string, linkResolver?: (href: string) => string, lang?: string}} [options]
  */
 export function renderMarkdown(source, options = {}) {
   const md = getMd();
@@ -215,6 +211,7 @@ export function renderMarkdown(source, options = {}) {
     imageResolver: options.imageResolver,
     basePath: options.basePath || '',
     linkResolver: options.linkResolver,
+    lang: normalizeLang(options.lang),
     headings: [],
   };
   let html = md.render(String(source || ''), env);

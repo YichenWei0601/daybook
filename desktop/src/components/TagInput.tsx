@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import { X } from 'lucide-react';
 import { addTags } from '../lib/format';
+import { usePrefs } from '../lib/prefs';
 
 interface TagInputProps {
   tags: string[];
@@ -8,6 +9,7 @@ interface TagInputProps {
 }
 
 export function TagInput({ tags, onChange }: TagInputProps) {
+  const { t } = usePrefs();
   const [input, setInput] = useState('');
 
   function commit(raw = input) {
@@ -34,8 +36,8 @@ export function TagInput({ tags, onChange }: TagInputProps) {
           <button
             type="button"
             onClick={() => onChange(tags.filter((item) => item !== tag))}
-            aria-label={`Remove tag ${tag}`}
-            title="Remove tag"
+            aria-label={t('tags.removeAria', { tag })}
+            title={t('tags.remove')}
           >
             <X size={11} />
           </button>
@@ -51,8 +53,8 @@ export function TagInput({ tags, onChange }: TagInputProps) {
         }}
         onKeyDown={handleKeyDown}
         onBlur={() => commit()}
-        placeholder={tags.length ? 'Add tag' : 'Add tag, press Enter'}
-        aria-label="Add tag"
+        placeholder={tags.length ? t('tags.add') : t('tags.addPlaceholder')}
+        aria-label={t('tags.add')}
         spellCheck={false}
       />
     </div>

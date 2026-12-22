@@ -6,7 +6,9 @@ import {
   dayOfYear,
   daysInYear,
   formatDate,
+  formatMonthDay,
   formatMonthDayYear,
+  formatMonthYearShort,
   formatWeekdayDate,
   getTagSlug,
   listTags,
@@ -16,6 +18,7 @@ import {
   todayString,
 } from './content.js';
 import { normalizeBase, normalizeOrigin, readSiteConfig } from './config.js';
+import { normalizeLang, sitePlural, siteT } from './i18n.js';
 import { escapeHtml as esc, plainText, renderMarkdown } from './markdown.js';
 import { markdownCss, siteClientJs, siteCss, tokensCss } from './generated-assets.js';
 
@@ -26,11 +29,6 @@ const svg = (body, extraClass = '') =>
 
 const ICON = {
   search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/>'),
-  sun: svg(
-    '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/>',
-    'icon-sun'
-  ),
-  moon: svg('<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/>', 'icon-moon'),
   menu: svg('<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>'),
   arrowRight: svg('<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>'),
   arrowLeft: svg('<path d="M19 12H5"/><path d="m11 18-6-6 6-6"/>'),
@@ -72,10 +70,6 @@ function coverUrl(cover, base) {
   return pathUrl(base, cover);
 }
 
-function plural(count, singular, pluralForm = `${singular}s`) {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
-}
-
 function escapeXml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -104,30 +98,88 @@ function faviconSvg() {
 `;
 }
 
+/* ---------- Translation helpers ---------- */
+
+/** Translate a UI string for the page language. */
+function tt(ctx, key, vars) {
+  return siteT(ctx.lang, key, vars);
+}
+
+/** Translate a countable UI string (English picks singular/plural; Chinese has one form). */
+function tp(ctx, key, count, vars) {
+  return sitePlural(ctx.lang, key, count, vars);
+}
+
+/** Attribute marking an element whose text (or attribute) is translated in the browser. */
+function i18n(key, vars) {
+  const varsAttr = vars ? ` data-i18n-vars="${attr(JSON.stringify(vars))}"` : '';
+  return `data-i18n="${key}"${varsAttr}`;
+}
+
+/** Attribute marking a pluralised element. */
+function pl(i18nKey, count, vars) {
+  const varsAttr = vars ? ` data-i18n-vars="${attr(JSON.stringify(vars))}"` : '';
+  return `data-i18n-plural="${i18nKey}" data-i18n-count="${count}"${varsAttr}`;
+}
+
+/** Attribute marking a date element the browser reformats when the language changes. */
+function dt(format) {
+  return `data-i18n-date="${format}"`;
+}
+
+function postTitle(ctx, post) {
+  if (post.title) return post.title;
+  return formatMonthDay(post.date, ctx.lang) || tt(ctx, 'search.untitled');
+}
+
 /* ---------- Shared partials ---------- */
+
+function renderPrefMenu(ctx) {
+  const lang = ctx.lang;
+  return `<div class="pref-menu" data-pref-menu>
+      <button type="button" class="icon-btn pref-trigger" data-pref-toggle aria-haspopup="true" aria-expanded="false" aria-label="${attr(tt(ctx, 'nav.prefs'))}" title="${attr(tt(ctx, 'nav.prefs'))}" ${i18n('nav.prefs')} data-i18n-attr="aria-label title">
+        <span class="pref-trigger-text" aria-hidden="true">Aa</span>
+      </button>
+      <div class="pref-panel" data-pref-panel hidden>
+        <div class="pref-group">
+          <p class="pref-label" id="pref-theme-label" ${i18n('prefs.theme')}>${esc(tt(ctx, 'prefs.theme'))}</p>
+          <div class="pref-options pref-options-3" role="radiogroup" aria-labelledby="pref-theme-label">
+            <button type="button" class="pref-option" role="radio" aria-checked="false" data-theme-choice="light" ${i18n('prefs.light')}>${esc(tt(ctx, 'prefs.light'))}</button>
+            <button type="button" class="pref-option" role="radio" aria-checked="false" data-theme-choice="dark" ${i18n('prefs.dark')}>${esc(tt(ctx, 'prefs.dark'))}</button>
+            <button type="button" class="pref-option" role="radio" aria-checked="true" data-theme-choice="system" ${i18n('prefs.system')}>${esc(tt(ctx, 'prefs.system'))}</button>
+          </div>
+        </div>
+        <div class="pref-group">
+          <p class="pref-label" id="pref-lang-label" ${i18n('prefs.language')}>${esc(tt(ctx, 'prefs.language'))}</p>
+          <div class="pref-options pref-options-2" role="radiogroup" aria-labelledby="pref-lang-label">
+            <button type="button" class="pref-option" role="radio" aria-checked="${lang === 'en' ? 'true' : 'false'}" data-lang-choice="en" lang="en">English</button>
+            <button type="button" class="pref-option" role="radio" aria-checked="${lang === 'zh' ? 'true' : 'false'}" data-lang-choice="zh" lang="zh-CN">简体中文</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
 
 function renderHeader(ctx, activeNav) {
   const { config, base, hasAbout } = ctx;
   const active = (key) => (activeNav === key ? ' class="is-active" aria-current="page"' : '');
   return `<header class="site-header">
   <div class="wrap header-inner">
-    <a class="brand" href="${base}" aria-label="${attr(config.title)} — home">${esc(config.title)}</a>
-    <nav class="site-nav" id="site-nav" aria-label="Primary">
-      <a href="${base}"${active('home')}>Writing</a>
-      <a href="${base}archive/"${active('archive')}>Archive</a>
-      <a href="${base}tags/"${active('tags')}>Tags</a>
-      ${hasAbout ? `<a href="${base}about/"${active('about')}>About</a>` : ''}
+    <a class="brand" href="${base}" aria-label="${attr(tt(ctx, 'nav.homeLabel', { site: config.title }))}" ${i18n('nav.homeLabel', { site: config.title })} data-i18n-attr="aria-label">${esc(config.title)}</a>
+    <nav class="site-nav" id="site-nav" aria-label="${attr(tt(ctx, 'nav.primary'))}" ${i18n('nav.primary')} data-i18n-attr="aria-label">
+      <a href="${base}"${active('home')} ${i18n('nav.writing')}>${esc(tt(ctx, 'nav.writing'))}</a>
+      <a href="${base}archive/"${active('archive')} ${i18n('nav.archive')}>${esc(tt(ctx, 'nav.archive'))}</a>
+      <a href="${base}tags/"${active('tags')} ${i18n('nav.tags')}>${esc(tt(ctx, 'nav.tags'))}</a>
+      ${hasAbout ? `<a href="${base}about/"${active('about')} ${i18n('nav.about')}>${esc(tt(ctx, 'nav.about'))}</a>` : ''}
     </nav>
     <div class="header-actions">
-      <button type="button" class="search-trigger" data-search-open aria-label="Search entries">
+      <button type="button" class="search-trigger" data-search-open aria-label="${attr(tt(ctx, 'nav.searchAria'))}" ${i18n('nav.searchAria')} data-i18n-attr="aria-label">
         ${ICON.search}
-        <span>Search</span>
+        <span ${i18n('nav.search')}>${esc(tt(ctx, 'nav.search'))}</span>
         <kbd>⌘K</kbd>
       </button>
-      <button type="button" class="icon-btn" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
-        ${ICON.sun}${ICON.moon}
-      </button>
-      <button type="button" class="icon-btn menu-btn" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="site-nav">
+      ${renderPrefMenu(ctx)}
+      <button type="button" class="icon-btn menu-btn" data-menu-toggle aria-label="${attr(tt(ctx, 'nav.menuOpen'))}" aria-expanded="false" aria-controls="site-nav" ${i18n('nav.menuOpen')} data-i18n-attr="aria-label">
         ${ICON.menu}
       </button>
     </div>
@@ -135,53 +187,54 @@ function renderHeader(ctx, activeNav) {
 </header>`;
 }
 
-function renderSearchDialog() {
+function renderSearchDialog(ctx) {
   return `<dialog class="search-dialog" id="search-dialog" aria-labelledby="search-title">
   <div class="search-panel">
     <div class="search-head">
       ${ICON.search}
-      <label class="sr-only" id="search-title" for="search-input">Search entries</label>
-      <input class="search-input" id="search-input" type="search" placeholder="Search titles, tags, and text…" autocomplete="off" spellcheck="false">
+      <label class="sr-only" id="search-title" for="search-input" ${i18n('search.label')}>${esc(tt(ctx, 'search.label'))}</label>
+      <input class="search-input" id="search-input" type="search" placeholder="${attr(tt(ctx, 'search.placeholder'))}" autocomplete="off" spellcheck="false" ${i18n('search.placeholder')} data-i18n-attr="placeholder">
       <kbd class="search-esc">Esc</kbd>
-      <button type="button" class="search-close" data-search-close>Close</button>
+      <button type="button" class="search-close" data-search-close ${i18n('search.close')}>${esc(tt(ctx, 'search.close'))}</button>
     </div>
-    <div class="search-results" id="search-results" role="listbox" aria-label="Search results">
-      <p class="search-hint">Type to search titles, tags, and text.</p>
+    <div class="search-results" id="search-results" role="listbox" aria-label="${attr(tt(ctx, 'search.results'))}" ${i18n('search.results')} data-i18n-attr="aria-label">
+      <p class="search-hint" ${i18n('search.hint')}>${esc(tt(ctx, 'search.hint'))}</p>
     </div>
     <div class="search-foot" aria-hidden="true">
-      <span>↑ ↓ to select</span><span>Enter to open</span><span>Esc to close</span>
+      <span ${i18n('search.footSelect')}>${esc(tt(ctx, 'search.footSelect'))}</span><span ${i18n('search.footOpen')}>${esc(tt(ctx, 'search.footOpen'))}</span><span ${i18n('search.footClose')}>${esc(tt(ctx, 'search.footClose'))}</span>
     </div>
   </div>
 </dialog>`;
 }
 
 function renderFooter(ctx) {
-  const { config, base, hasAbout } = ctx;
+  const { config, base, hasAbout, posts } = ctx;
   const links = [
-    `<a href="${base}archive/">Archive</a>`,
-    `<a href="${base}tags/">Tags</a>`,
-    hasAbout ? `<a href="${base}about/">About</a>` : '',
-    `<a href="${base}rss.xml">RSS</a>`,
+    `<a href="${base}archive/" ${i18n('nav.archive')}>${esc(tt(ctx, 'nav.archive'))}</a>`,
+    `<a href="${base}tags/" ${i18n('nav.tags')}>${esc(tt(ctx, 'nav.tags'))}</a>`,
+    hasAbout ? `<a href="${base}about/" ${i18n('nav.about')}>${esc(tt(ctx, 'nav.about'))}</a>` : '',
+    `<a href="${base}rss.xml" ${i18n('footer.rss')}>${esc(tt(ctx, 'footer.rss'))}</a>`,
     config.repoUrl
-      ? `<a href="${attr(config.repoUrl)}" target="_blank" rel="noopener noreferrer">GitHub</a>`
+      ? `<a href="${attr(config.repoUrl)}" target="_blank" rel="noopener noreferrer" ${i18n('footer.github')}>${esc(tt(ctx, 'footer.github'))}</a>`
       : '',
-    '<button type="button" data-search-open>Search</button>',
+    `<button type="button" data-search-open ${i18n('footer.search')}>${esc(tt(ctx, 'footer.search'))}</button>`,
   ]
     .filter(Boolean)
     .join('\n      ');
+  const copyrightVars = { year: yearRange(ctx), author: config.author || config.title };
   return `<footer class="site-footer">
   <div class="wrap footer-inner">
     <div class="footer-brand">
       <p class="footer-title">${esc(config.title)}</p>
       <p class="footer-tagline">${esc(config.footer)}</p>
     </div>
-    <nav class="footer-links" aria-label="Footer">
+    <nav class="footer-links" aria-label="${attr(tt(ctx, 'footer.navLabel'))}" ${i18n('footer.navLabel')} data-i18n-attr="aria-label">
       ${links}
     </nav>
   </div>
   <div class="wrap footer-bottom">
-    <span>© ${yearRange(ctx)} ${esc(config.author || config.title)}</span>
-    <span>Written in Markdown${ctx.posts.length ? ` · ${plural(ctx.posts.length, 'entry', 'entries')}` : ''}</span>
+    <span ${i18n('footer.copyright', copyrightVars)}>${esc(tt(ctx, 'footer.copyright', copyrightVars))}</span>
+    <span><span ${i18n('footer.written')}>${esc(tt(ctx, 'footer.written'))}</span>${posts.length ? ` · <span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span>` : ''}</span>
   </div>
 </footer>`;
 }
@@ -190,7 +243,9 @@ function renderLayout(ctx, options) {
   const { config, base, origin } = ctx;
   const {
     title = '',
+    titleKey = '',
     description = '',
+    descriptionKey = '',
     route = '',
     content = '',
     activeNav = '',
@@ -198,8 +253,13 @@ function renderLayout(ctx, options) {
     isPost = false,
     noindex = false,
   } = options;
-  const fullTitle = title ? `${title} — ${config.title}` : `${config.title} — ${config.subtitle}`;
-  const metaDescription = description || config.description;
+  const titleVars = titleKey ? { site: config.title } : null;
+  const fullTitle = titleKey
+    ? tt(ctx, titleKey, titleVars)
+    : title
+      ? `${title} — ${config.title}`
+      : `${config.title} — ${config.subtitle}`;
+  const metaDescription = descriptionKey ? tt(ctx, descriptionKey) : description || config.description;
   const canonical = origin ? `${origin}${pathUrl(base, route)}` : '';
   const liveScript = ctx.local
     ? `<script>
@@ -212,12 +272,12 @@ function renderLayout(ctx, options) {
   </script>`
     : '';
   return `<!doctype html>
-<html lang="${attr(config.lang || 'en')}">
+<html lang="${attr(ctx.lang)}" data-lang="${attr(ctx.lang)}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${esc(fullTitle)}</title>
-  <meta name="description" content="${attr(metaDescription)}">
+  <title${titleKey ? ` ${i18n(titleKey, titleVars)}` : ''}>${esc(fullTitle)}</title>
+  <meta name="description" content="${attr(metaDescription)}"${descriptionKey ? ` ${i18n(descriptionKey)} data-i18n-attr="content"` : ''}>
   <meta name="author" content="${attr(config.author)}">
   <meta name="theme-color" content="#fbfbf9">
   ${noindex ? '<meta name="robots" content="noindex">' : ''}
@@ -233,27 +293,31 @@ function renderLayout(ctx, options) {
   <link rel="stylesheet" href="${base}assets/site.css?v=${ASSET_VERSION}">
   <script>
     (function () {
-      try {
-        var saved = localStorage.getItem('daily-theme');
-        var theme = (saved === 'dark' || saved === 'light')
-          ? saved
-          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.dataset.theme = theme;
-      } catch (error) {
-        document.documentElement.dataset.theme = 'light';
-      }
+      var root = document.documentElement;
+      var store = function (key) {
+        try { return localStorage.getItem(key); } catch (error) { return null; }
+      };
+      var lang = store('daily-lang');
+      if (lang !== 'en' && lang !== 'zh') lang = '${ctx.lang}';
+      root.lang = lang;
+      root.dataset.lang = lang;
+      var choice = store('daily-theme');
+      if (choice !== 'light' && choice !== 'dark' && choice !== 'system') choice = 'system';
+      var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.dataset.theme = choice === 'system' ? (dark ? 'dark' : 'light') : choice;
+      root.dataset.themeChoice = choice;
     })();
   </script>
 </head>
 <body class="${attr(pageClass)}" data-base="${attr(base)}" data-search-index="${base}search.json">
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main" ${i18n('nav.skip')}>${esc(tt(ctx, 'nav.skip'))}</a>
   ${renderHeader(ctx, activeNav)}
   <main id="main">
 ${content}
   </main>
   ${renderFooter(ctx)}
-  ${renderSearchDialog()}
-  ${ctx.local ? '<div class="local-ribbon">Local preview · drafts visible</div>' : ''}
+  ${renderSearchDialog(ctx)}
+  ${ctx.local ? `<div class="local-ribbon" ${i18n('local.ribbon')}>${esc(tt(ctx, 'local.ribbon'))}</div>` : ''}
   <script src="${base}assets/site.js?v=${ASSET_VERSION}" defer></script>
   ${liveScript}
 </body>
@@ -267,26 +331,26 @@ function renderTagChips(tags, base) {
     .join('\n          ');
 }
 
-function renderEntryRow(post, base) {
-  const parts = dateParts(post.date);
+function renderEntryRow(ctx, post, base) {
+  const parts = dateParts(post.date, ctx.lang);
   const tags = post.tags
     .slice(0, 4)
     .map((tag) => `<span class="entry-tag">#${esc(tag)}</span>`)
     .join('');
   return `<li class="entry-item">
         <a class="entry-row" href="${postUrl(base, post.slug)}">
-          <time class="entry-date" datetime="${attr(post.date)}">
+          <span class="entry-date">
             <span class="entry-day">${parts.day}</span>
-            <span class="entry-month">${parts.monthShort} ${parts.year}</span>
-          </time>
+            <time class="entry-month" datetime="${attr(post.date)}" ${dt('monthYearShort')}>${esc(formatMonthYearShort(post.date, ctx.lang))}</time>
+          </span>
           <span class="entry-body">
             <span class="entry-title-row">
-              <span class="entry-title">${esc(post.displayTitle)}</span>
-              ${post.draft ? '<span class="badge-draft">Draft</span>' : ''}
+              <span class="entry-title">${esc(postTitle(ctx, post))}</span>
+              ${post.draft ? `<span class="badge-draft" ${i18n('entry.draft')}>${esc(tt(ctx, 'entry.draft'))}</span>` : ''}
             </span>
             <span class="entry-excerpt">${esc(post.excerpt)}</span>
             <span class="entry-meta">
-              <span class="entry-read">${post.readingTime} min read</span>
+              <span class="entry-read" ${pl('counts.minRead', post.readingTime)}>${esc(tp(ctx, 'counts.minRead', post.readingTime))}</span>
               ${tags}
             </span>
           </span>
@@ -295,9 +359,9 @@ function renderEntryRow(post, base) {
       </li>`;
 }
 
-function renderEntryList(posts, base) {
+function renderEntryList(ctx, posts, base) {
   return `<ol class="entry-list">
-      ${posts.map((post) => renderEntryRow(post, base)).join('\n      ')}
+      ${posts.map((post) => renderEntryRow(ctx, post, base)).join('\n      ')}
     </ol>`;
 }
 
@@ -312,9 +376,9 @@ function renderHome(ctx) {
 
   const hero = `<section class="home-hero wrap">
   <p class="hero-date">
-    <time datetime="${attr(today)}">${esc(formatWeekdayDate(today))}</time>
+    <time datetime="${attr(today)}" ${dt('weekdayDate')}>${esc(formatWeekdayDate(today, ctx.lang))}</time>
     <span class="dot" aria-hidden="true">·</span>
-    <span>Day ${doy} of ${totalDays}</span>
+    <span ${i18n('home.dayOfYear', { day: doy, total: totalDays })}>${esc(tt(ctx, 'home.dayOfYear', { day: doy, total: totalDays }))}</span>
   </p>
   <h1 class="hero-title">${esc(config.subtitle)}</h1>
   <div class="hero-row">
@@ -322,26 +386,26 @@ function renderHome(ctx) {
     <div class="hero-actions">
       ${
         latest
-          ? `<a class="btn btn-primary" href="${postUrl(base, latest.slug)}">Read the latest ${ICON.arrowRight}</a>`
+          ? `<a class="btn btn-primary" href="${postUrl(base, latest.slug)}"><span ${i18n('home.readLatest')}>${esc(tt(ctx, 'home.readLatest'))}</span>${ICON.arrowRight}</a>`
           : ''
       }
-      <a class="text-link" href="${base}archive/">Browse the archive</a>
+      <a class="text-link" href="${base}archive/" ${i18n('home.browseArchive')}>${esc(tt(ctx, 'home.browseArchive'))}</a>
     </div>
   </div>
   <p class="hero-stats">
     ${
       posts.length
-        ? `<span>${plural(posts.length, 'entry', 'entries')}</span><span class="dot" aria-hidden="true">·</span><span>${plural(tags.length, 'tag')}</span><span class="dot" aria-hidden="true">·</span><span>Updated ${esc(formatMonthDayYear(latest.date))}</span>`
-        : '<span>No entries yet — open Daybook and write the first one.</span>'
+        ? `<span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span><span class="dot" aria-hidden="true">·</span><span ${pl('counts.tag', tags.length)}>${esc(tp(ctx, 'counts.tag', tags.length))}</span><span class="dot" aria-hidden="true">·</span><span ${i18n('home.updated', { date: latest.date })} data-date-format="monthDayYear">${esc(tt(ctx, 'home.updated', { date: formatMonthDayYear(latest.date, ctx.lang) }))}</span>`
+        : `<span ${i18n('home.emptyStats')}>${esc(tt(ctx, 'home.emptyStats'))}</span>`
     }
   </p>
 </section>`;
 
   const logbook = posts.length
-    ? renderEntryList(posts, base)
+    ? renderEntryList(ctx, posts, base)
     : `<div class="empty-state">
-        <h2>Nothing here yet.</h2>
-        <p>Open the Daybook app and write your first entry.</p>
+        <h2 ${i18n('home.emptyTitle')}>${esc(tt(ctx, 'home.emptyTitle'))}</h2>
+        <p ${i18n('home.emptyDesc')}>${esc(tt(ctx, 'home.emptyDesc'))}</p>
       </div>`;
 
   const tagIndex = tags.length
@@ -354,30 +418,30 @@ function renderHome(ctx) {
           )
           .join('\n        ')}
       </ul>`
-    : '<p class="rail-empty">No tags yet.</p>';
+    : `<p class="rail-empty" ${i18n('home.noTags')}>${esc(tt(ctx, 'home.noTags'))}</p>`;
 
   const content = `${hero}
 <section class="home-body wrap">
   <div class="logbook">
     <div class="section-head">
-      <h2 class="section-title">Writing</h2>
-      <span class="section-note">Newest first</span>
+      <h2 class="section-title" ${i18n('home.sectionTitle')}>${esc(tt(ctx, 'home.sectionTitle'))}</h2>
+      <span class="section-note" ${i18n('home.newestFirst')}>${esc(tt(ctx, 'home.newestFirst'))}</span>
     </div>
     ${logbook}
   </div>
-  <aside class="home-rail" aria-label="Sidebar">
+  <aside class="home-rail" aria-label="${attr(tt(ctx, 'home.sidebarAria'))}" ${i18n('home.sidebarAria')} data-i18n-attr="aria-label">
     <section class="rail-block">
-      <h2 class="rail-title">Tags</h2>
+      <h2 class="rail-title" ${i18n('home.tags')}>${esc(tt(ctx, 'home.tags'))}</h2>
       ${tagIndex}
     </section>
     <section class="rail-block">
-      <h2 class="rail-title">Subscribe</h2>
-      <p>New entries arrive in any RSS reader.</p>
-      <a class="rss-button" href="${base}rss.xml">${ICON.rss}<span>RSS feed</span></a>
+      <h2 class="rail-title" ${i18n('home.subscribe')}>${esc(tt(ctx, 'home.subscribe'))}</h2>
+      <p ${i18n('home.subscribeDesc')}>${esc(tt(ctx, 'home.subscribeDesc'))}</p>
+      <a class="rss-button" href="${base}rss.xml">${ICON.rss}<span ${i18n('home.rssFeed')}>${esc(tt(ctx, 'home.rssFeed'))}</span></a>
     </section>
     <section class="rail-block">
-      <h2 class="rail-title">Colophon</h2>
-      <p>Written in plain Markdown. Published with GitHub Pages.</p>
+      <h2 class="rail-title" ${i18n('home.colophon')}>${esc(tt(ctx, 'home.colophon'))}</h2>
+      <p ${i18n('home.colophonDesc')}>${esc(tt(ctx, 'home.colophonDesc'))}</p>
     </section>
   </aside>
 </section>`;
@@ -405,14 +469,13 @@ function renderArchive(ctx) {
     .map(([year, list]) => {
       const rows = list
         .map((post) => {
-          const parts = dateParts(post.date);
           const tags = post.tags
             .slice(0, 2)
             .map((tag) => `#${esc(tag)}`)
             .join(' ');
           return `<a class="archive-row" href="${postUrl(base, post.slug)}">
-          <span class="archive-date">${parts.monthShort} ${parts.dayPadded}</span>
-          <span class="archive-title">${esc(post.displayTitle)}${post.draft ? ' <span class="badge-draft">Draft</span>' : ''}</span>
+          <span class="archive-date" data-date="${attr(post.date)}" ${dt('monthDay')}>${esc(formatMonthDay(post.date, ctx.lang))}</span>
+          <span class="archive-title">${esc(postTitle(ctx, post))}${post.draft ? ` <span class="badge-draft" ${i18n('entry.draft')}>${esc(tt(ctx, 'entry.draft'))}</span>` : ''}</span>
           <span class="archive-tags">${tags}</span>
         </a>`;
         })
@@ -420,7 +483,7 @@ function renderArchive(ctx) {
       return `<section class="archive-year" aria-label="${year}">
       <div class="archive-year-head">
         <span class="archive-year-num">${year}</span>
-        <span class="archive-year-count">${plural(list.length, 'entry', 'entries')}</span>
+        <span class="archive-year-count" ${pl('counts.entry', list.length)}>${esc(tp(ctx, 'counts.entry', list.length))}</span>
       </div>
       <div class="archive-list">
         ${rows}
@@ -432,21 +495,21 @@ function renderArchive(ctx) {
   const content = `<div class="wrap archive-page">
   <header class="page-head">
     <div>
-      <h1 class="page-title">Archive</h1>
-      <p class="page-desc">Every entry, gathered by year.</p>
+      <h1 class="page-title" ${i18n('archive.title')}>${esc(tt(ctx, 'archive.title'))}</h1>
+      <p class="page-desc" ${i18n('archive.desc')}>${esc(tt(ctx, 'archive.desc'))}</p>
     </div>
-    <div class="page-count"><strong>${posts.length}</strong><span>${posts.length === 1 ? 'entry' : 'entries'}</span></div>
+    <div class="page-count"><strong>${posts.length}</strong><span ${pl('counts.entryUnit', posts.length)}>${esc(tp(ctx, 'counts.entryUnit', posts.length))}</span></div>
   </header>
   ${
     posts.length
       ? yearsMarkup
-      : '<div class="empty-state"><h2>No entries yet.</h2><p>Once you write the first one, it will show up here.</p></div>'
+      : `<div class="empty-state"><h2 ${i18n('archive.emptyTitle')}>${esc(tt(ctx, 'archive.emptyTitle'))}</h2><p ${i18n('archive.emptyDesc')}>${esc(tt(ctx, 'archive.emptyDesc'))}</p></div>`
   }
 </div>`;
 
   return renderLayout(ctx, {
-    title: 'Archive',
-    description: 'Every entry, gathered by year.',
+    titleKey: 'doc.archive',
+    descriptionKey: 'archive.desc',
     route: 'archive/',
     content,
     activeNav: 'archive',
@@ -461,7 +524,7 @@ function renderTagsIndex(ctx) {
       (tag) => `<a class="tag-row" href="${tagUrl(base, tag.slug)}">
         <span class="tag-hash">#</span>
         <span class="tag-row-name">${esc(tag.name)}</span>
-        <span class="tag-row-count">${plural(tag.count, 'entry', 'entries')}</span>
+        <span class="tag-row-count" ${pl('counts.entry', tag.count)}>${esc(tp(ctx, 'counts.entry', tag.count))}</span>
         <span class="tag-row-arrow" aria-hidden="true">${ICON.arrowRight}</span>
       </a>`
     )
@@ -470,21 +533,21 @@ function renderTagsIndex(ctx) {
   const content = `<div class="wrap archive-page">
   <header class="page-head">
     <div>
-      <h1 class="page-title">Tags</h1>
-      <p class="page-desc">Browse the notebook by theme.</p>
+      <h1 class="page-title" ${i18n('tags.title')}>${esc(tt(ctx, 'tags.title'))}</h1>
+      <p class="page-desc" ${i18n('tags.desc')}>${esc(tt(ctx, 'tags.desc'))}</p>
     </div>
-    <div class="page-count"><strong>${tags.length}</strong><span>${tags.length === 1 ? 'tag' : 'tags'}</span></div>
+    <div class="page-count"><strong>${tags.length}</strong><span ${pl('counts.tagUnit', tags.length)}>${esc(tp(ctx, 'counts.tagUnit', tags.length))}</span></div>
   </header>
   ${
     tags.length
       ? `<div class="tag-board">\n      ${rows}\n  </div>`
-      : '<div class="empty-state"><h2>No tags yet.</h2><p>Add tags to your entries and they will gather here.</p></div>'
+      : `<div class="empty-state"><h2 ${i18n('tags.emptyTitle')}>${esc(tt(ctx, 'tags.emptyTitle'))}</h2><p ${i18n('tags.emptyDesc')}>${esc(tt(ctx, 'tags.emptyDesc'))}</p></div>`
   }
 </div>`;
 
   return renderLayout(ctx, {
-    title: 'Tags',
-    description: 'Browse all entries by theme.',
+    titleKey: 'doc.tags',
+    descriptionKey: 'tags.metaDesc',
     route: 'tags/',
     content,
     activeNav: 'tags',
@@ -497,16 +560,16 @@ function renderTagDetail(ctx, tag) {
   const list = posts.filter((post) => post.tags.some((name) => getTagSlug(name) === tag.slug));
   const content = `<div class="wrap tag-detail">
   <header class="tag-detail-head">
-    <a class="back-link" href="${base}tags/">${ICON.arrowLeft}<span>All tags</span></a>
+    <a class="back-link" href="${base}tags/">${ICON.arrowLeft}<span ${i18n('tagDetail.back')}>${esc(tt(ctx, 'tagDetail.back'))}</span></a>
     <h1 class="tag-detail-title"><span class="hash">#</span>${esc(tag.name)}</h1>
-    <p class="tag-detail-desc">${plural(list.length, 'entry', 'entries')}, newest first.</p>
+    <p class="tag-detail-desc" ${pl('tagDetail.newestFirst', list.length)}>${esc(tp(ctx, 'tagDetail.newestFirst', list.length))}</p>
   </header>
-  ${renderEntryList(list, base)}
+  ${renderEntryList(ctx, list, base)}
 </div>`;
 
   return renderLayout(ctx, {
     title: `#${tag.name}`,
-    description: `All entries tagged “${tag.name}” — ${plural(list.length, 'entry', 'entries')}.`,
+    description: tp(ctx, 'tagDetail.metaDesc', list.length, { tag: tag.name }),
     route: `tags/${tag.slug}/`,
     content,
     activeNav: 'tags',
@@ -519,11 +582,13 @@ function renderAbout(ctx) {
   const { html } = renderMarkdown(about.body, {
     assetBase: pathUrl(ctx.base, 'images/'),
     basePath: ctx.base,
+    lang: ctx.lang,
   });
+  const aboutTitle = about.title || tt(ctx, 'about.title');
   const content = `<div class="wrap about-page">
   <header class="page-head">
     <div>
-      <h1 class="page-title">${esc(about.title || 'About')}</h1>
+      <h1 class="page-title"${about.title ? '' : ` ${i18n('about.title')}`}>${esc(aboutTitle)}</h1>
       <p class="page-desc">${esc(ctx.config.footer)}</p>
     </div>
   </header>
@@ -532,7 +597,7 @@ function renderAbout(ctx) {
   </div>
 </div>`;
   return renderLayout(ctx, {
-    title: about.title || 'About',
+    title: aboutTitle,
     description: plainText(about.body).slice(0, 120),
     route: 'about/',
     content,
@@ -546,6 +611,7 @@ function renderPost(ctx, post, index) {
   const { html, headings } = renderMarkdown(post.body, {
     assetBase: pathUrl(base, 'images/'),
     basePath: base,
+    lang: ctx.lang,
   });
 
   const tocItems = headings
@@ -556,8 +622,8 @@ function renderPost(ctx, post, index) {
     .join('\n        ');
 
   const tocAside = headings.length
-    ? `<aside class="post-toc" aria-label="Table of contents">
-      <p class="toc-label">On this page</p>
+    ? `<aside class="post-toc" aria-label="${attr(tt(ctx, 'post.toc'))}" ${i18n('post.toc')} data-i18n-attr="aria-label">
+      <p class="toc-label" ${i18n('post.onThisPage')}>${esc(tt(ctx, 'post.onThisPage'))}</p>
       <ul>
         ${tocItems}
       </ul>
@@ -566,7 +632,7 @@ function renderPost(ctx, post, index) {
 
   const tocMobile = headings.length
     ? `<details class="toc-mobile">
-      <summary>On this page</summary>
+      <summary ${i18n('post.onThisPage')}>${esc(tt(ctx, 'post.onThisPage'))}</summary>
       <ul>
         ${tocItems}
       </ul>
@@ -574,30 +640,30 @@ function renderPost(ctx, post, index) {
     : '';
 
   const kickerItems = [
-    `<time datetime="${attr(post.date)}">${esc(formatDate(post.date))}</time>`,
+    `<time datetime="${attr(post.date)}" ${dt('date')}>${esc(formatDate(post.date, ctx.lang))}</time>`,
     post.weather ? `<span class="kicker-item">${ICON.cloud}${esc(post.weather)}</span>` : '',
     post.mood ? `<span class="kicker-item">${ICON.smile}${esc(post.mood)}</span>` : '',
     post.location ? `<span class="kicker-item">${ICON.pin}${esc(post.location)}</span>` : '',
-    `<span class="kicker-item">${ICON.clock}${post.readingTime} min read</span>`,
+    `<span class="kicker-item">${ICON.clock}<span ${pl('counts.minRead', post.readingTime)}>${esc(tp(ctx, 'counts.minRead', post.readingTime))}</span></span>`,
   ]
     .filter(Boolean)
     .join('\n            <span class="kicker-sep" aria-hidden="true">·</span>\n            ');
 
   const cover = post.cover
-    ? `<figure class="post-cover"><img src="${attr(coverUrl(post.cover, base))}" alt="${attr(post.displayTitle)}" loading="lazy" decoding="async"></figure>`
+    ? `<figure class="post-cover"><img src="${attr(coverUrl(post.cover, base))}" alt="${attr(postTitle(ctx, post))}" loading="lazy" decoding="async"></figure>`
     : '';
 
   const newer = posts[index - 1];
   const older = posts[index + 1];
-  const postNav = `<nav class="post-nav" aria-label="Adjacent entries">
+  const postNav = `<nav class="post-nav" aria-label="${attr(tt(ctx, 'post.navAria'))}" ${i18n('post.navAria')} data-i18n-attr="aria-label">
       ${
         older
-          ? `<a class="post-nav-item prev" href="${postUrl(base, older.slug)}"><span class="post-nav-label">← Older</span><span class="post-nav-title">${esc(older.displayTitle)}</span></a>`
+          ? `<a class="post-nav-item prev" href="${postUrl(base, older.slug)}"><span class="post-nav-label" ${i18n('post.older')}>${esc(tt(ctx, 'post.older'))}</span><span class="post-nav-title">${esc(postTitle(ctx, older))}</span></a>`
           : '<span class="post-nav-item is-empty" aria-hidden="true"></span>'
       }
       ${
         newer
-          ? `<a class="post-nav-item next" href="${postUrl(base, newer.slug)}"><span class="post-nav-label">Newer →</span><span class="post-nav-title">${esc(newer.displayTitle)}</span></a>`
+          ? `<a class="post-nav-item next" href="${postUrl(base, newer.slug)}"><span class="post-nav-label" ${i18n('post.newer')}>${esc(tt(ctx, 'post.newer'))}</span><span class="post-nav-title">${esc(postTitle(ctx, newer))}</span></a>`
           : '<span class="post-nav-item is-empty" aria-hidden="true"></span>'
       }
     </nav>`;
@@ -609,17 +675,17 @@ function renderPost(ctx, post, index) {
     <div class="post-main">
       ${tocMobile}
       <article class="post">
-        ${post.draft ? '<div class="draft-banner">Draft · This entry is not yet on the public site.</div>' : ''}
+        ${post.draft ? `<div class="draft-banner" ${i18n('post.draft')}>${esc(tt(ctx, 'post.draft'))}</div>` : ''}
         <header class="post-header">
           <p class="post-kicker">
             ${kickerItems}
           </p>
-          <h1 class="post-title">${esc(post.displayTitle)}</h1>
+          <h1 class="post-title">${esc(postTitle(ctx, post))}</h1>
           <div class="post-meta">
             <div class="post-tags">
               ${post.tags.length ? renderTagChips(post.tags, base) : ''}
             </div>
-            <span class="post-words">${plural(post.wordCount, 'word')}</span>
+            <span class="post-words" ${pl('counts.word', post.wordCount)}>${esc(tp(ctx, 'counts.word', post.wordCount))}</span>
           </div>
         </header>
         ${cover}
@@ -627,8 +693,8 @@ function renderPost(ctx, post, index) {
 ${html}
         </div>
         <footer class="post-end">
-          <span class="post-end-note">Filed ${esc(formatMonthDayYear(post.date))}</span>
-          <a class="post-back" href="${base}archive/">Back to archive →</a>
+          <span class="post-end-note" ${i18n('post.filed', { date: post.date })} data-date-format="monthDayYear">${esc(tt(ctx, 'post.filed', { date: formatMonthDayYear(post.date, ctx.lang) }))}</span>
+          <a class="post-back" href="${base}archive/" ${i18n('post.backToArchive')}>${esc(tt(ctx, 'post.backToArchive'))}</a>
         </footer>
       </article>
       ${postNav}
@@ -637,7 +703,7 @@ ${html}
 </div>`;
 
   return renderLayout(ctx, {
-    title: post.displayTitle,
+    title: postTitle(ctx, post),
     description: post.excerpt || ctx.config.description,
     route: `posts/${post.slug}/`,
     content,
@@ -650,13 +716,13 @@ ${html}
 function render404(ctx) {
   const content = `<section class="wrap not-found">
   <p class="not-found-code" aria-hidden="true">404</p>
-  <h1 class="not-found-title">This page isn’t in the daybook.</h1>
-  <p class="not-found-desc">The link may be wrong, or the entry has moved.</p>
-  <a class="btn btn-primary" href="${ctx.base}">Back to home ${ICON.arrowRight}</a>
+  <h1 class="not-found-title" ${i18n('notFound.title')}>${esc(tt(ctx, 'notFound.title'))}</h1>
+  <p class="not-found-desc" ${i18n('notFound.desc')}>${esc(tt(ctx, 'notFound.desc'))}</p>
+  <a class="btn btn-primary" href="${ctx.base}"><span ${i18n('notFound.back')}>${esc(tt(ctx, 'notFound.back'))}</span> ${ICON.arrowRight}</a>
 </section>`;
   return renderLayout(ctx, {
-    title: 'Page not found',
-    description: 'The page you requested does not exist.',
+    titleKey: 'doc.notFound',
+    descriptionKey: 'notFound.metaDesc',
     route: '404.html',
     content,
     activeNav: '',
@@ -678,6 +744,7 @@ function renderRss(ctx) {
       const post = loadPost(ctx.contentDir, meta.slug);
       const link = `${origin}${postUrl(base, meta.slug)}`;
       const { html } = renderMarkdown(post.body, {
+        lang: ctx.lang,
         imageResolver: (src) =>
           src.startsWith('/images/') ? `${origin}${base}images/${src.slice('/images/'.length)}` : src,
         linkResolver: (href) => {
@@ -687,7 +754,7 @@ function renderRss(ctx) {
       });
       const pubDate = new Date(`${meta.date}T04:00:00Z`).toUTCString();
       return `<item>
-      <title>${escapeXml(meta.displayTitle)}</title>
+      <title>${escapeXml(postTitle(ctx, meta))}</title>
       <link>${escapeXml(link)}</link>
       <guid isPermaLink="true">${escapeXml(link)}</guid>
       <pubDate>${pubDate}</pubDate>
@@ -702,7 +769,7 @@ function renderRss(ctx) {
     <title>${escapeXml(config.title)}</title>
     <link>${escapeXml(siteLink)}</link>
     <description>${escapeXml(config.description)}</description>
-    <language>${escapeXml(config.lang || 'en')}</language>
+    <language>${escapeXml(ctx.lang === 'zh' ? 'zh-CN' : 'en')}</language>
     <atom:link href="${escapeXml(rssLink)}" rel="self" type="application/rss+xml"/>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
     ${items}
@@ -727,7 +794,8 @@ ${urls.join('\n')}
 `;
 }
 
-function renderSearchIndex(posts, base, contentDir) {
+function renderSearchIndex(ctx) {
+  const { posts, base, contentDir } = ctx;
   const index = posts.map((meta) => {
     let body = '';
     try {
@@ -736,7 +804,7 @@ function renderSearchIndex(posts, base, contentDir) {
       body = '';
     }
     return {
-      title: meta.displayTitle,
+      title: postTitle(ctx, meta),
       url: postUrl(base, meta.slug),
       date: meta.date,
       excerpt: meta.excerpt,
@@ -752,7 +820,7 @@ function readAbout(contentDir) {
   try {
     const raw = fs.readFileSync(file, 'utf8');
     const parsed = parseFrontmatter(raw);
-    const title = String(parsed.data.title ?? '').trim() || 'About';
+    const title = String(parsed.data.title ?? '').trim();
     return { title, body: parsed.body.replace(/^\n+/, '') };
   } catch {
     return null;
@@ -788,6 +856,7 @@ export function buildRoutes(options = {}) {
     origin,
     local,
     today,
+    lang: normalizeLang(config.lang),
   };
 
   const routes = [];
@@ -807,7 +876,7 @@ export function buildRoutes(options = {}) {
   const postBySlug = new Map(posts.map((post) => [post.slug, post]));
   routes.push({
     path: '/search.json',
-    body: renderSearchIndex(posts, base, contentDir),
+    body: renderSearchIndex(ctx),
     contentType: 'application/json; charset=utf-8',
   });
   routes.push({ path: '/rss.xml', body: renderRss(ctx), contentType: 'application/rss+xml; charset=utf-8' });
@@ -829,7 +898,7 @@ export function buildRoutes(options = {}) {
   routes.push({ path: '/assets/site.js', body: siteClientJs, contentType: 'text/javascript; charset=utf-8' });
   routes.push({ path: '/favicon.svg', body: faviconSvg(), contentType: 'image/svg+xml; charset=utf-8' });
 
-  return { routes, posts, tags, config, base, origin, local, today };
+  return { routes, posts, tags, config, base, origin, local, today, lang: ctx.lang };
 }
 
 export { ASSET_VERSION, faviconSvg, postUrl, tagUrl, pathUrl };

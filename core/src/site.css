@@ -1,4 +1,4 @@
-/* Daybook — an English-language minimalist journal theme.
+/* Daybook — a minimalist journal theme.
    Paper, ink, hairline rules, and a single cobalt accent. */
 
 *,
@@ -304,12 +304,95 @@ svg {
   height: 17px;
 }
 
-:root[data-theme="light"] .icon-sun {
+/* ---------- Appearance & language menu ---------- */
+
+.pref-menu {
+  position: relative;
+}
+
+.pref-trigger-text {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.pref-menu.is-open .pref-trigger {
+  background: var(--paper-soft);
+  color: var(--ink);
+}
+
+.pref-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 70;
+  width: 252px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.pref-panel[hidden] {
   display: none;
 }
 
-:root[data-theme="dark"] .icon-moon {
-  display: none;
+.pref-group + .pref-group {
+  margin-top: 16px;
+}
+
+.pref-label {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.pref-options {
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-soft);
+}
+
+.pref-options-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pref-options-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pref-option {
+  height: 29px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.pref-option:hover {
+  color: var(--ink);
+}
+
+.pref-option[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
 }
 
 .menu-btn {
@@ -1981,6 +2064,7 @@ svg {
   .post-nav,
   .reading-progress,
   .local-ribbon,
+  .pref-panel,
   .search-dialog {
     display: none !important;
   }

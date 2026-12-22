@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeLang } from './i18n.js';
 
 export const DEFAULT_SITE_CONFIG = {
   title: 'Daybook',
@@ -18,6 +19,7 @@ export const EDITABLE_CONFIG_KEYS = [
   'description',
   'author',
   'footer',
+  'lang',
   'repoUrl',
 ];
 
@@ -48,6 +50,7 @@ export function readSiteConfig(contentDir) {
       config[key] = typeof DEFAULT_SITE_CONFIG[key] === 'string' ? String(raw[key]) : raw[key];
     }
   }
+  config.lang = normalizeLang(config.lang);
   return config;
 }
 
@@ -60,9 +63,10 @@ export function writeSiteConfig(contentDir, patch) {
     existing = {};
   }
   const next = { ...DEFAULT_SITE_CONFIG, ...existing };
+  next.lang = normalizeLang(next.lang);
   for (const key of EDITABLE_CONFIG_KEYS) {
     if (patch && patch[key] !== undefined && patch[key] !== null) {
-      next[key] = String(patch[key]);
+      next[key] = key === 'lang' ? normalizeLang(patch[key]) : String(patch[key]);
     }
   }
   fs.mkdirSync(contentDir, { recursive: true });

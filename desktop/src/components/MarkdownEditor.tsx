@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
+import { appT } from '@daily/core/i18n';
+import type { Lang } from '../../shared/types';
 import {
   EditorView,
   drawSelection,
@@ -39,6 +41,7 @@ export interface MarkdownEditorHandle {
 
 interface MarkdownEditorProps {
   initialDoc: string;
+  lang: Lang;
   onChange: (value: string) => void;
   onImageFile: (file: File) => Promise<string | null>;
 }
@@ -189,10 +192,10 @@ function toggleLinePrefix(view: EditorView, prefix: string, alternatives: string
   view.focus();
 }
 
-function insertCodeBlock(view: EditorView): void {
+function insertCodeBlock(view: EditorView, lang: Lang = 'en'): void {
   const { from, to } = view.state.selection.main;
   const selected = view.state.sliceDoc(from, to);
-  const content = selected || 'code';
+  const content = selected || appT(lang, 'editor.placeholders.code');
   const lead = leadingBreaks(view.state.sliceDoc(0, from));
   const insert = `${lead}\`\`\`\n${content}\n\`\`\`\n`;
   const contentStart = from + lead.length + 4;
@@ -204,9 +207,9 @@ function insertCodeBlock(view: EditorView): void {
   view.focus();
 }
 
-function insertLink(view: EditorView): void {
+function insertLink(view: EditorView, lang: Lang = 'en'): void {
   const { from, to } = view.state.selection.main;
-  const selected = view.state.sliceDoc(from, to) || 'link text';
+  const selected = view.state.sliceDoc(from, to) || appT(lang, 'editor.placeholders.link');
   const insert = `[${selected}](https://)`;
   const urlStart = from + 1 + selected.length + 2;
   view.dispatch({
@@ -229,34 +232,35 @@ function insertHorizontalRule(view: EditorView): void {
   view.focus();
 }
 
-export function runFormat(view: EditorView, action: FormatAction): void {
+export function runFormat(view: EditorView, action: FormatAction, lang: Lang = 'en'): void {
+  const sample = (name: string) => appT(lang, `editor.placeholders.${name}`);
   switch (action) {
     case 'h2':
       toggleLinePrefix(view, '## ', ['# ', '### ', '#### ', '##### ', '###### ']);
       break;
     case 'bold':
-      wrapSelection(view, '**', '**', 'bold text');
+      wrapSelection(view, '**', '**', sample('bold'));
       break;
     case 'italic':
-      wrapSelection(view, '*', '*', 'italic text');
+      wrapSelection(view, '*', '*', sample('italic'));
       break;
     case 'strike':
-      wrapSelection(view, '~~', '~~', 'strikethrough text');
+      wrapSelection(view, '~~', '~~', sample('strike'));
       break;
     case 'mark':
-      wrapSelection(view, '==', '==', 'highlighted text');
+      wrapSelection(view, '==', '==', sample('mark'));
       break;
     case 'quote':
       toggleLinePrefix(view, '> ');
       break;
     case 'code':
-      wrapSelection(view, '`', '`', 'code');
+      wrapSelection(view, '`', '`', sample('code'));
       break;
     case 'codeblock':
-      insertCodeBlock(view);
+      insertCodeBlock(view, lang);
       break;
     case 'link':
-      insertLink(view);
+      insertLink(view, lang);
       break;
     case 'list':
       toggleLinePrefix(view, '- ', ['* ', '+ ', '1. ', '- [ ] ', '- [x] ']);
@@ -275,12 +279,13 @@ export function runFormat(view: EditorView, action: FormatAction): void {
   }
 }
 
-export function insertImagePaths(view: EditorView, paths: string[]): void {
+export function insertImagePaths(view: EditorView, paths: string[], lang: Lang = 'en'): void {
   if (!paths.length) return;
   const { from, to } = view.state.selection.main;
   const selected = view.state.sliceDoc(from, to).trim();
   const lead = selected ? '' : leadingBreaks(view.state.sliceDoc(0, from));
-  const lines = paths.map((assetPath) => `![${selected || 'image'}](${assetPath})`);
+  const alt = selected || appT(lang, 'editor.imageAlt');
+  const lines = paths.map((assetPath) => `![${alt}](${assetPath})`);
   const insert = `${lead}${lines.join('\n')}\n`;
   view.dispatch({
     changes: { from, to, insert },
@@ -291,21 +296,33 @@ export function insertImagePaths(view: EditorView, paths: string[]): void {
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  function MarkdownEditor({ initialDoc, onChange, onImageFile }, ref) {
+  function MarkdownEditor({ initialDoc, lang, onChange, onImageFile }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const onChangeRef = useRef(onChange);
     const onImageFileRef = useRef(onImageFile);
     const initialDocRef = useRef(initialDoc);
+    const langRef = useRef(lang);
+    langRef.current = lang;
+    const placeholderCompartment = useRef<Compartment | null>(null);
+    if (!placeholderCompartment.current) placeholderCompartment.current = new Compartment();
     onChangeRef.current = onChange;
     onImageFileRef.current = onImageFile;
 
     useEffect(() => {
+      if (!viewRef.current || !placeholderCompartment.current) return;
+      viewRef.current.dispatch({
+        effects: placeholderCompartment.current.reconfigure(placeholder(appT(lang, 'editor.placeholder'))),
+      });
+    }, [lang]);
+
+    useEffect(() => {
       if (!hostRef.current) return undefined;
+      const placeholderSlot = placeholderCompartment.current as Compartment;
 
       const handleImageFile = async (view: EditorView, file: File) => {
         const path = await onImageFileRef.current(file);
-        if (path) insertImagePaths(view, [path]);
+        if (path) insertImagePaths(view, [path], langRef.current);
       };
 
       const state = EditorState.create({
@@ -325,15 +342,15 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             codeLanguages: languages,
           }),
           editorTheme,
-          placeholder('Start writing today’s entry…'),
+          placeholderSlot.of(placeholder(appT(langRef.current, 'editor.placeholder'))),
           keymap.of([
-            { key: 'Mod-b', run: (view) => { runFormat(view, 'bold'); return true; } },
-            { key: 'Mod-i', run: (view) => { runFormat(view, 'italic'); return true; } },
-            { key: 'Mod-k', run: (view) => { runFormat(view, 'link'); return true; } },
+            { key: 'Mod-b', run: (view) => { runFormat(view, 'bold', langRef.current); return true; } },
+            { key: 'Mod-i', run: (view) => { runFormat(view, 'italic', langRef.current); return true; } },
+            { key: 'Mod-k', run: (view) => { runFormat(view, 'link', langRef.current); return true; } },
             {
               key: 'Mod-Shift-x',
               run: (view) => {
-                runFormat(view, 'strike');
+                runFormat(view, 'strike', langRef.current);
                 return true;
               },
             },
@@ -373,7 +390,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
                   const path = await onImageFileRef.current(file);
                   if (path) paths.push(path);
                 }
-                if (paths.length) insertImagePaths(view, paths);
+                if (paths.length) insertImagePaths(view, paths, langRef.current);
               })();
               return true;
             },
@@ -404,10 +421,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           return viewRef.current?.state.doc.toString() ?? initialDocRef.current;
         },
         format(action: FormatAction) {
-          if (viewRef.current) runFormat(viewRef.current, action);
+          if (viewRef.current) runFormat(viewRef.current, action, langRef.current);
         },
         insertImages(paths: string[]) {
-          if (viewRef.current) insertImagePaths(viewRef.current, paths);
+          if (viewRef.current) insertImagePaths(viewRef.current, paths, langRef.current);
         },
       }),
       []

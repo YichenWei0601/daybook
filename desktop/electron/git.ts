@@ -1,4 +1,9 @@
 import { execFile } from 'node:child_process';
+import { appT } from '@daily/core';
+
+function tr(lang: string | undefined, key: string, vars?: Record<string, string | number>): string {
+  return appT(lang || 'en', key, vars);
+}
 
 export interface GitExecResult {
   ok: boolean;
@@ -222,22 +227,25 @@ export async function getGitState(repoRoot: string): Promise<GitState> {
   return state;
 }
 
-export function validateSetupInput(input: {
-  name?: string;
-  email?: string;
-  remoteUrl?: string;
-}): { ok: true; name: string; email: string; remoteUrl: string } | { ok: false; message: string } {
+export function validateSetupInput(
+  input: {
+    name?: string;
+    email?: string;
+    remoteUrl?: string;
+  },
+  lang: string = 'en'
+): { ok: true; name: string; email: string; remoteUrl: string } | { ok: false; message: string } {
   const name = String(input.name || '').trim();
   const email = String(input.email || '').trim();
   const remoteUrl = String(input.remoteUrl || '').trim();
-  if (!name) return { ok: false, message: 'Enter the name to use for commits.' };
+  if (!name) return { ok: false, message: tr(lang, 'git.validation.name') };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { ok: false, message: 'Enter a valid email address.' };
+    return { ok: false, message: tr(lang, 'git.validation.email') };
   }
   if (!parseGitHubRemote(remoteUrl)) {
     return {
       ok: false,
-      message: 'Enter a valid GitHub repository URL, for example https://github.com/username/daybook.git',
+      message: tr(lang, 'git.validation.remote'),
     };
   }
   return { ok: true, name, email, remoteUrl };
@@ -245,30 +253,41 @@ export function validateSetupInput(input: {
 
 export async function setupGit(
   repoRoot: string,
-  input: { name?: string; email?: string; remoteUrl?: string }
+  input: { name?: string; email?: string; remoteUrl?: string },
+  lang: string = 'en'
 ): Promise<SetupResult> {
-  const validated = validateSetupInput(input);
+  const validated = validateSetupInput(input, lang);
   if (!validated.ok) return { ok: false, message: validated.message };
 
   const inside = await git(repoRoot, ['rev-parse', '--is-inside-work-tree']);
   if (!inside.ok || inside.stdout.trim() !== 'true') {
     const init = await git(repoRoot, ['init', '-b', 'main']);
     if (!init.ok) {
-      return { ok: false, message: `Could not initialize the Git repository: ${init.stderr || init.stdout}` };
+      return {
+        ok: false,
+        message: tr(lang, 'git.setup.initFailed', { details: init.stderr || init.stdout }),
+      };
     }
   }
 
   const setName = await git(repoRoot, ['config', '--local', 'user.name', validated.name]);
-  if (!setName.ok) return { ok: false, message: `Could not save the name: ${setName.stderr}` };
+  if (!setName.ok) {
+    return { ok: false, message: tr(lang, 'git.setup.nameFailed', { details: setName.stderr }) };
+  }
   const setEmail = await git(repoRoot, ['config', '--local', 'user.email', validated.email]);
-  if (!setEmail.ok) return { ok: false, message: `Could not save the email: ${setEmail.stderr}` };
+  if (!setEmail.ok) {
+    return { ok: false, message: tr(lang, 'git.setup.emailFailed', { details: setEmail.stderr }) };
+  }
 
   const currentRemote = await git(repoRoot, ['remote', 'get-url', 'origin']);
   const remoteResult = currentRemote.ok
     ? await git(repoRoot, ['remote', 'set-url', 'origin', validated.remoteUrl])
     : await git(repoRoot, ['remote', 'add', 'origin', validated.remoteUrl]);
   if (!remoteResult.ok) {
-    return { ok: false, message: `Could not save the repository URL: ${remoteResult.stderr || remoteResult.stdout}` };
+    return {
+      ok: false,
+      message: tr(lang, 'git.setup.remoteFailed', { details: remoteResult.stderr || remoteResult.stdout }),
+    };
   }
 
   const currentBranch = await git(repoRoot, ['symbolic-ref', '--short', 'HEAD']);
@@ -277,7 +296,7 @@ export async function setupGit(
     await git(repoRoot, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   }
 
-  return { ok: true, message: 'Publishing settings saved.', git: await getGitState(repoRoot) };
+  return { ok: true, message: tr(lang, 'git.setup.saved'), git: await getGitState(repoRoot) };
 }
 
 function localDateString(date = new Date()): string {
@@ -329,17 +348,18 @@ function summarizeFailure(output: string): string {
 
 export async function uploadChanges(
   repoRoot: string,
-  options: { pullRebase?: boolean } = {}
+  options: { pullRebase?: boolean; lang?: string } = {}
 ): Promise<UploadResult> {
+  const lang = options.lang || 'en';
   const initial = await getGitState(repoRoot);
   if (!initial.isRepo) {
-    return { ok: false, code: 'not-repo', message: 'This folder is not a Git repository.', git: initial };
+    return { ok: false, code: 'not-repo', message: tr(lang, 'git.upload.notRepo'), git: initial };
   }
   if (!initial.remoteUrl) {
     return {
       ok: false,
       code: 'no-remote',
-      message: 'No GitHub repository URL yet. Add one in Settings first.',
+      message: tr(lang, 'git.upload.noRemote'),
       git: initial,
     };
   }
@@ -347,7 +367,7 @@ export async function uploadChanges(
     return {
       ok: false,
       code: 'no-identity',
-      message: 'No Git name and email yet. Add them in Settings first.',
+      message: tr(lang, 'git.upload.noIdentity'),
       git: initial,
     };
   }
@@ -360,7 +380,7 @@ export async function uploadChanges(
     return {
       ok: false,
       code: 'error',
-      message: 'Could not stage your changes.',
+      message: tr(lang, 'git.upload.stageFailed'),
       details: summarizeFailure(add.stderr || add.stdout),
       git: await getGitState(repoRoot),
     };
@@ -375,7 +395,7 @@ export async function uploadChanges(
       return {
         ok: false,
         code: 'commit-failed',
-        message: 'Could not create the commit.',
+        message: tr(lang, 'git.upload.commitFailed'),
         details: summarizeFailure(`${commit.stderr}\n${commit.stdout}`),
         git: await getGitState(repoRoot),
       };
@@ -385,7 +405,7 @@ export async function uploadChanges(
 
   let state = await getGitState(repoRoot);
   if (!committed && state.ahead === 0 && !(state.behind > 0)) {
-    return { ok: true, code: 'clean', message: 'Nothing new to publish.', git: state };
+    return { ok: true, code: 'clean', message: tr(lang, 'git.upload.clean'), git: state };
   }
 
   const remote = initial.remoteName || 'origin';
@@ -399,7 +419,7 @@ export async function uploadChanges(
       return {
         ok: false,
         code: 'pull-failed',
-        message: 'Pulling the remote changes caused a conflict, so the merge was aborted. Resolve it in a terminal and publish again.',
+        message: tr(lang, 'git.upload.pullFailed'),
         details: summarizeFailure(`${pull.stderr}\n${pull.stdout}`),
         committed,
         git: await getGitState(repoRoot),
@@ -416,8 +436,8 @@ export async function uploadChanges(
       ok: false,
       code: isNonFastForward ? 'non-fast-forward' : 'push-failed',
       message: isNonFastForward
-        ? 'The remote repository has newer commits. Pull them in before publishing.'
-        : 'Pushing to GitHub failed. Check your network and Git credentials.',
+        ? tr(lang, 'git.upload.nonFastForward')
+        : tr(lang, 'git.upload.pushFailed'),
       details: summarizeFailure(output),
       committed,
       git: await getGitState(repoRoot),
@@ -427,7 +447,7 @@ export async function uploadChanges(
   return {
     ok: true,
     code: 'pushed',
-    message: committed ? 'Committed and published to GitHub.' : 'Published to GitHub.',
+    message: committed ? tr(lang, 'git.upload.committedAndPushed') : tr(lang, 'git.upload.pushed'),
     committed,
     pushed: true,
     git: await getGitState(repoRoot),

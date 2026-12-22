@@ -8,6 +8,27 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Daybook</title>
+    <script>
+      // Apply the saved language and theme before first paint so the window
+      // never flashes the wrong colours. Prefs come from the Electron preload.
+      (function () {
+        try {
+          var prefs = window.daily && window.daily.initialPrefs;
+          if (!prefs) return;
+          var dark =
+            prefs.theme === 'dark' ||
+            (prefs.theme === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.lang = prefs.lang === 'zh' ? 'zh-CN' : 'en';
+          document.documentElement.dataset.lang = prefs.lang === 'zh' ? 'zh' : 'en';
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.themeChoice = prefs.theme || 'system';
+        } catch (error) {
+          /* ignore */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

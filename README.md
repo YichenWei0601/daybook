@@ -1,14 +1,14 @@
 # Daybook · 日常
 
-一个给自己写 daily 日志的完整系统，现在是**英文界面、极简编排（paper / ink / cobalt）**风格：
+一个给自己写 daily 日志的完整系统，极简编排（paper / ink / cobalt）风格；界面支持 **English / 简体中文**，外观支持 **Light / Dark / System**：
 
-- **网站**：纯静态的日志站点（Writing / Archive / Tags / About / 搜索 / RSS / sitemap / 404），由 `content/` 里的 Markdown 生成，推送后由 GitHub Actions 自动发布到 GitHub Pages。
-- **桌面 App**：macOS 写作工具「Daybook」。左边写 Markdown，右边实时预览；自动保存；粘贴或拖入图片自动入库；一键 **Publish** 完成 `git add / commit / push`，并打开本地预览服务器。
+- **网站**：纯静态的日志站点（Writing / Archive / Tags / About / 搜索 / RSS / sitemap / 404），由 `content/` 里的 Markdown 生成，推送后由 GitHub Actions 自动发布到 GitHub Pages。右上角 **Aa** 菜单可切换主题（Light / Dark / System）和界面语言（English / 简体中文）。
+- **桌面 App**：macOS 写作工具「Daybook」。左边写 Markdown，右边实时预览；自动保存；粘贴或拖入图片自动入库；一键 **Publish / 发布** 完成 `git add / commit / push`，并打开本地预览服务器。Settings → **Appearance & language** 可切换主题和界面语言。
 - **本地预览**：`npm run dev:site` 启动动态预览（草稿可见、改文件自动刷新）；App 顶栏的 **Local preview** 也能随时在浏览器里打开当前日志。
 
-> 界面文案、站点默认配置和示例日志都是英文；你写中文日志也完全没问题，渲染、搜索、字数和阅读时长都兼容中文。
+> 界面文案（网站导航、App 菜单与按钮、提示框标题、代码块按钮等）支持 English / 简体中文 切换；你写的日志内容（标题、正文、标签、站点标题）不会被翻译，写什么语言都可以。
 >
-> 仓库里带了 5 篇英文示例日志（2026-11-30 ~ 2026-12-21）和一篇 About 页，用来展示排版与功能。今天（2026-12-22）故意留空，打开 App 点 **Write today's entry** 就是你的第一篇。
+> `content/posts/` 初始为空，今天就是你的第一天：打开 App 点 **Write today's entry / 写今天的文章** 就会创建第一篇日志。示例内容只放在 `tests/fixtures/content/` 里供自动化测试使用，不会被打包进站点。
 
 ---
 
@@ -110,9 +110,16 @@ App 直接调用本机的 `git` 命令完成推送（禁用交互式提示）。
 - **左侧栏**：品牌标题、写/打开今天按钮、搜索框（Search entries）、按月份分组的日志列表（草稿带 Draft 小标）、底部 Git 状态与 Settings 入口。
 - **Write today's entry / Open today's entry**：`⌘N` 创建或打开 `content/posts/YYYY-MM-DD.md`。
 - **顶栏**：日期与保存状态（点击即保存，`⌘S`）、视图切换（Split / Write / Preview）、Local preview（`⌘⇧P`）、Publish（`⌘⇧U`）、线上站点图标（配置好仓库后出现）。
-- **日志信息区**：标题（Title…）、Weather、Mood、Place、标签（回车或逗号确认），以及 Public / Draft 开关。草稿只保存在本地和仓库里，不会出现在公开网站上；本地预览里仍可看到。
+- **日志信息区**：标题（Title…）、Weather、Mood、Place、标签（回车或逗号确认），以及 Public / Draft 开关。草稿只保存在本地和仓库里，不会出现在公开网站上；本地预览里仍可看到。最右侧是 **Delete / 删除** 按钮，见下文「删除日志」。
 - **编辑器**：CodeMirror 6，Markdown 语法高亮、格式工具栏、粘贴或拖入图片自动保存到 `content/images/YYYY/MM/` 并插入图片引用。
 - **预览**：与网站使用同一套 Markdown 渲染和排版样式（包含目录、代码复制、高亮、提示框等）。
+
+### 界面语言与外观
+
+- **App 语言**：Settings → **Appearance & language** → Language 选择 English 或 简体中文，立即生效并记住。菜单栏、系统对话框、按钮、提示、编辑器占位文字、格式工具栏、提示框标题、代码块 Copy 按钮都会跟着切换；中文界面下 **Write today's entry** 生成的中文模板正文是「今天发生了什么 / 一点想法 / 明天想做的事」。
+- **App 主题**：同一处的 Theme 可选 **Light / Dark / System**。System 跟随 macOS 外观，系统切换深/浅色时 App 实时更新，菜单栏和系统对话框也跟随。选择保存在 `~/Library/Application Support/Daybook/settings.json`。
+- **网站界面**：网站右上角的 **Aa** 菜单同样可以选 Light / Dark / System 和 English / 简体中文，选择保存在浏览器的 `localStorage`（`daily-theme`、`daily-lang`），刷新后保留。没有选过主题时默认跟随系统（System）。
+- **站点默认语言**：Settings → **Site details** → **Site language / 站点语言** 决定网站首次打开时的界面语言（服务端渲染的文案、`<html lang>`、RSS 的 `<language>` 和日期格式），保存为 `content/site.json` 的 `lang`（`en` 或 `zh`）。访客仍可在网站上临时切换，日志内容不受影响。
 
 ### 自动保存
 
@@ -139,10 +146,10 @@ App 直接调用本机的 `git` 命令完成推送（禁用交互式提示）。
 
 ```markdown
 ---
-title: A Pot of Soup Before the Solstice
-date: 2026-12-21
-tags: [Life, Kitchen]
-mood: Relaxed
+title: A quiet first day
+date: 2026-12-22
+tags: [Life]
+mood: Calm
 weather: Clear
 location: Home
 draft: false
@@ -152,16 +159,16 @@ draft: false
 ```
 
 - `title`、`date` 必填，其余可选；`draft: true` 表示草稿；还可以写任意自定义字段（`cover` 等）或直接手写/修改文件。
-- 点击 **Write today's entry** 生成的模板正文是三个二级标题：`What happened today`、`A thought or two`、`For tomorrow`，可按自己的习惯修改 `core/src/content.js` 里的 `DAILY_TEMPLATE_BODY`。
+- 点击 **Write today's entry** 生成的模板正文是三个二级标题：`What happened today`、`A thought or two`、`For tomorrow`（中文界面下是「今天发生了什么 / 一点想法 / 明天想做的事」），可按自己的习惯修改 `core/src/content.js` 里的 `DAILY_TEMPLATE_BODIES`。
 - 也可以直接用任意编辑器或文件管理器在 `content/posts/` 里新建 `YYYY-MM-DD.md`（例如补写前几天的日志），重新打开 App 后会出现在列表里。
 
 ### 删除日志
 
-日志信息区右侧的垃圾桶按钮会把文件移到废纸篓（不会 `rm` 永久删除），然后自动打开相邻的一篇。
+日志信息区右侧的 **Delete / 删除** 按钮（垃圾桶图标）会先弹出确认框；确认后把 Markdown 文件移到系统废纸篓（不会 `rm` 永久删除），然后自动打开相邻的一篇；如果删的是最后一篇，会回到空白工作区，可以随时点 **Write today's entry** 重新开始。删除后点一次 **Publish**，公开站点才会同步移除。
 
 ### 站点设置
 
-Settings 弹窗里的 **Site details** 会保存到 `content/site.json`：Site title、Author、Subtitle、Short description、Footer text。其他设置项（`lang`、`repoUrl`）可直接编辑这个文件。页脚和首页的 GitHub 链接来自 `repoUrl`，部署到 GitHub Pages 时由工作流自动注入仓库地址。**Journal folder** 区域可以查看当前文件夹、在访达中显示或更换文件夹。
+Settings 弹窗里的 **Site details** 会保存到 `content/site.json`：Site title、Author、Subtitle、Short description、Footer text，以及 **Site language / 站点语言**（English / 简体中文，存为 `lang`）。`repoUrl` 可直接编辑这个文件。页脚和首页的 GitHub 链接来自 `repoUrl`，部署到 GitHub Pages 时由工作流自动注入仓库地址。**Journal folder** 区域可以查看当前文件夹、在访达中显示或更换文件夹。
 
 ---
 
@@ -174,29 +181,24 @@ Settings 弹窗里的 **Site details** 会保存到 `content/site.json`：Site t
 - **任务清单**：`- [ ] 待办` / `- [x] 已完成`
 - **表格**（窄屏可横向滚动）
 - **脚注**：正文 `[^1]`，文末 `[^1]: 说明`
-- **提示框**：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`，标题显示为 Note / Tip / Important / Warning / Caution
-- **代码块**（highlight.js 高亮 + Copy 按钮）与行内代码
+- **提示框**：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`，标题显示为 Note / Tip / Important / Warning / Caution（中文界面为 说明 / 提示 / 重要 / 注意 / 小心），随界面语言实时切换
+- **代码块**（highlight.js 高亮 + Copy 按钮，中文界面为「复制 / 已复制」）与行内代码
 - 图片：`![说明](/images/2026/12/photo.jpg)`，`/images/...` 对应 `content/images/...`；在 App 里粘贴或拖入图片会自动命名并保存到这里
 - 站内根路径链接（如 `[Archive](/archive/)`、`[RSS](/rss.xml)`）在部署到项目子路径时会自动加上前缀；不要手写 `/仓库名/...` 前缀
 
 ---
 
-## 5. 内容目录与清理示例
+## 5. 内容目录
 
 ```
 content/
-├── site.json          # 站点配置（默认标题 Daybook、副标题 Notes on ordinary days.）
-├── about.md           # About 页
-├── posts/             # 日志，每天一个 YYYY-MM-DD.md
-│   ├── 2026-11-30.md  # November: Wrapping Up in the Cold
-│   ├── 2026-12-12.md  # Resetting the Desk
-│   ├── 2026-12-18.md  # A Year of Journaling in Markdown（展示提示框、表格、代码块、任务、脚注）
-│   ├── 2026-12-20.md  # Giving the Weekend Back to Myself
-│   └── 2026-12-21.md  # A Pot of Soup Before the Solstice
+├── site.json          # 站点配置（默认标题 Daybook、副标题 Notes on ordinary days.、lang: "en"）
+├── about.md           # About 页（可自行改写或删除）
+├── posts/             # 日志，每天一个 YYYY-MM-DD.md——初始为空，你的第一篇会创建在这里
 └── images/            # 日志图片（粘贴/拖入时自动保存到这里）
 ```
 
-示例日志可以保留作参考，也可以在 App 里逐篇删除（Move to Trash），或者直接用编辑器删掉 `content/posts/` 里的文件（保留该目录）。公开站点的排序按 `date` 倒序；草稿不进列表、RSS、搜索索引和 sitemap。
+`content/posts/` 初始是空的（只放了一个 `.gitkeep` 占位），所以发布后站点上只有你自己写的日志。公开站点按 `date` 倒序；草稿不进列表、RSS、搜索索引和 sitemap；还没有日志时，首页、归档和标签页会显示对应的空状态提示。`tests/fixtures/content/` 里保留了 5 篇示例内容（覆盖提示框、表格、代码块、脚注等排版），只供自动化测试使用，不会发布到站点。
 
 ---
 
@@ -238,8 +240,8 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 
 ## 7. 设计说明
 
-- **配色**：纸白 `#fbfbf9`、墨黑 `#111110`、细分隔线 `#e5e5df`，唯一强调色是钴蓝 `#1f3fd6`（链接、选中态、阅读进度、按钮悬停）；深色模式为 `#0e0e0d` 底配暖白字。
-- **字体**：标题与界面使用 Helvetica Neue 系无衬线（紧字距大标题），正文使用 Charter 衬线，日期、标签与辅助信息使用等宽字体。
+- **配色**：纸白 `#fbfbf9`、墨黑 `#111110`、细分隔线 `#e5e5df`，唯一强调色是钴蓝 `#1f3fd6`（链接、选中态、阅读进度、按钮悬停）；深色模式为 `#0e0e0d` 底配暖白字。Light / Dark / System 三种主题在网站与 App 中共用同一套 tokens。
+- **字体**：标题与界面使用 Helvetica Neue 系无衬线（紧字距大标题），正文使用 Charter 衬线，日期、标签与辅助信息使用等宽字体；中文回退为宋体（Songti SC）/ 苹方（PingFang SC）等系统字体。
 - **首页**：左侧对齐的大标题 + 一条 hairline 分隔 + 描述与入口，下方是按日期排列的日志列表（衬线大号日期数字）和右侧 Tags / Subscribe / Colophon 栏。
 - **文章页**：单栏 720px 正文，左侧宽屏时显示 sticky 目录，窄屏显示可折叠目录；无卡片阴影、无高亮色块，仅用细线和大留白区分层级。
 - **桌面 App**：与网站共用 tokens 和 `.prose` 排版；侧栏为浅灰纸面，按钮和 Publish 为墨黑（悬停钴蓝），设置与错误弹窗为白底细线大圆角。
@@ -250,11 +252,12 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 
 ```
 .
-├── content/                 # 你的日志与站点配置（上传时只提交这部分）
+├── content/                 # 你的日志与站点配置（后续上传只提交这部分；posts/ 初始为空）
 ├── core/                    # @daily/core：共享核心
 │   └── src/
-│       ├── content.js       # frontmatter 解析 / 日志读写 / 标签
-│       ├── dates.js         # 纯 ESM 英文日期工具（网站与渲染进程共用）
+│       ├── content.js       # frontmatter 解析 / 日志读写 / 标签 / 每日模板
+│       ├── dates.js         # 日期工具（英文 / 中文，网站与渲染进程共用）
+│       ├── i18n.js          # 界面文案字典、语言与主题工具（网站和 App 共用）
 │       ├── markdown.js      # Markdown 渲染（callout、锚点、表格、代码高亮等）
 │       ├── site.js          # 网站模板与全部页面渲染
 │       ├── server.js        # 本地动态预览服务器（SSE 自动刷新）
@@ -263,13 +266,14 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 ├── site/                    # 静态站点构建、开发预览、静态预览脚本
 ├── desktop/                 # Electron + React + CodeMirror 6 桌面应用
 │   ├── electron/            # 主进程、preload、Git 集成（git.ts）
-│   ├── src/                 # 界面（App.tsx、编辑器、侧栏、设置弹窗等）
+│   ├── src/                 # 界面（App.tsx、编辑器、侧栏、设置弹窗；lib/prefs.tsx 语言与主题上下文）
 │   ├── shared/types.ts      # 主进程与界面共享的类型
 │   ├── scripts/             # 主进程打包与开发启动脚本
 │   ├── build/               # 应用图标
 │   └── electron-builder.yml
 ├── scripts/                 # 图标生成、Electron 运行时检查
 ├── tests/                   # 单元测试与端到端测试
+│   └── fixtures/content/    # 测试用示例日志与配置（仅供测试，不进入站点）
 └── .github/workflows/deploy.yml  # GitHub Pages 自动部署
 ```
 
@@ -280,26 +284,28 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 ## 9. 测试
 
 ```bash
-# 单元测试：日期、frontmatter、Markdown、路由、RSS、预览服务器、子路径构建
+# 单元测试：日期、语言/主题工具、frontmatter、Markdown、路由、空日志状态、RSS、预览服务器、子路径构建
 npm test
 
 # 桌面 App 端到端测试：临时目录 + 本地 bare 仓库，不联网
 npm run build:app && node tests/e2e-app.mjs
 
-# 网站浏览器测试：用 Electron 当 Chromium，覆盖桌面/移动端布局与交互
+# 网站浏览器测试：用 Electron 当 Chromium，覆盖桌面/移动端布局、主题与中英文切换
 node tests/site-browser.mjs
 ```
 
-端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓。
+端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓、界面语言（English / 简体中文）与主题（Light / Dark / System）切换及重启后恢复、站点语言写入 `site.json`。
+
+网站与端到端测试使用 `tests/fixtures/content/` 里的示例日志（临时复制到测试目录），不会改动你的 `content/`。
 
 ---
 
 ## 10. 已知限制与说明
 
-- **界面为英文**：站点导航、App 菜单与按钮、默认模板均为英文；示例日志已翻成英文。日志正文写中文不受影响。
-- **没有连接真实 GitHub 做线上验证**：开发环境没有配置 GitHub 账号和远程仓库，一键发布、首次/后续提交、冲突恢复都是用本地 bare 仓库离线验证的；`.github/workflows/deploy.yml` 也没有在真实的 GitHub Actions 中运行过。第一次真实推送后请看一眼 Actions 日志和 Pages 设置。
+- **界面语言**：网站与 App 都支持 English / 简体中文 与 Light / Dark / System；站点首次打开时的默认语言由 `content/site.json` 的 `lang` 决定（默认 `en`）。日志正文写任何语言都可以，内容本身不会被翻译。
+- **真实 GitHub 推送与 Pages 部署需首次推送后确认**：一键发布、首次/后续提交、冲突恢复均已用本地 bare 仓库离线验证；`.github/workflows/deploy.yml` 会在第一次真实推送后于 GitHub Actions 中运行，请留意 Actions 日志和 Settings → Pages。
 - **仅 macOS arm64 打包**：App 的 `electron-builder.yml` 只配置了 `mac arm64 dir`。其他平台需要自行调整配置；网站部分不依赖平台。
 - **App 依赖本机 `git` 命令**，并且必须有网络和可用的 Git 凭据才能发布。
 - **GitHub Pages 免费版要求公开仓库**（私有仓库需要付费方案）。
-- 首次发布会把整个项目（示例日志、源码、工作流）都提交进仓库；如果你只想公开 `content/`，可以另行调整 `.gitignore` 或仓库结构，但 GitHub Actions 需要仓库里有工作流、`core/`、`site/` 等源码才能构建站点。
+- 首次发布会把整个项目（源码、工作流和 `content/`）都提交进仓库；测试用示例内容位于 `tests/fixtures/content/`，不属于站点内容，不会被 `build:site` 发布。
 - Pages 部署完成后线上地址才生效；刚发布完立刻打开可能看到 404，等 1–3 分钟再刷新。

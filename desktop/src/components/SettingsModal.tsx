@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
   CircleAlert,
@@ -8,9 +8,15 @@ import {
   Globe,
   HardDrive,
   LoaderCircle,
+  Monitor,
+  Moon,
   NotebookPen,
+  Palette,
+  Sun,
 } from 'lucide-react';
-import type { AppState, GitState, SiteConfig } from '../../shared/types';
+import { normalizeLang } from '@daily/core/i18n';
+import type { AppState, GitState, Lang, SiteConfig, ThemePref } from '../../shared/types';
+import { usePrefs } from '../lib/prefs';
 import { Modal } from './Modal';
 
 interface SettingsModalProps {
@@ -29,6 +35,17 @@ interface SettingsModalProps {
 
 type Message = { ok: boolean; text: string } | null;
 
+const THEME_OPTIONS: { value: ThemePref; labelKey: string; icon: ReactNode }[] = [
+  { value: 'light', labelKey: 'settings.appearance.light', icon: <Sun size={13} /> },
+  { value: 'dark', labelKey: 'settings.appearance.dark', icon: <Moon size={13} /> },
+  { value: 'system', labelKey: 'settings.appearance.system', icon: <Monitor size={13} /> },
+];
+
+const LANG_OPTIONS: { value: Lang; label: string }[] = [
+  { value: 'en', label: 'English' },
+  { value: 'zh', label: '简体中文' },
+];
+
 export function SettingsModal({
   open,
   onClose,
@@ -42,18 +59,27 @@ export function SettingsModal({
   onRepoChosen,
   onToast,
 }: SettingsModalProps) {
+  const { lang, t, prefs, setLang, setTheme } = usePrefs();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
   const [savingGit, setSavingGit] = useState(false);
   const [gitMessage, setGitMessage] = useState<Message>(null);
 
-  const [site, setSite] = useState({
+  const [site, setSite] = useState<{
+    title: string;
+    subtitle: string;
+    description: string;
+    author: string;
+    footer: string;
+    lang: Lang;
+  }>({
     title: config.title,
     subtitle: config.subtitle,
     description: config.description,
     author: config.author,
     footer: config.footer,
+    lang: normalizeLang(config.lang) as Lang,
   });
   const [savingSite, setSavingSite] = useState(false);
   const [siteMessage, setSiteMessage] = useState<Message>(null);
@@ -81,6 +107,7 @@ export function SettingsModal({
       description: config.description,
       author: config.author,
       footer: config.footer,
+      lang: normalizeLang(config.lang) as Lang,
     });
     setSiteMessage(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,10 +123,10 @@ export function SettingsModal({
       const result = await window.daily.setupGit({ name, email, remoteUrl });
       if (result.ok && result.git) {
         onGitUpdated(result.git);
-        setGitMessage({ ok: true, text: 'Publishing settings saved. Close Settings and press Publish to push.' });
-        onToast('Publishing settings saved');
+        setGitMessage({ ok: true, text: t('settings.publishing.saved') });
+        onToast(t('settings.publishing.savedToast'));
       } else {
-        setGitMessage({ ok: false, text: result.message || 'Could not save. Check the fields above.' });
+        setGitMessage({ ok: false, text: result.message || t('settings.publishing.saveFailed') });
       }
     } catch (error) {
       setGitMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
@@ -115,8 +142,8 @@ export function SettingsModal({
     try {
       const result = await window.daily.saveSiteConfig(site);
       onConfigUpdated(result.config);
-      setSiteMessage({ ok: true, text: 'Site details saved. The local preview updates immediately.' });
-      onToast('Site details saved');
+      setSiteMessage({ ok: true, text: t('settings.site.saved') });
+      onToast(t('settings.site.savedToast'));
     } catch (error) {
       setSiteMessage({
         ok: false,
@@ -137,7 +164,7 @@ export function SettingsModal({
         setFolderMessage({ ok: false, text: result.error });
       } else if (result.state) {
         onRepoChosen(result.state);
-        onToast('Journal folder changed');
+        onToast(t('settings.folder.changedToast'));
         onClose();
       }
     } catch (error) {
@@ -154,8 +181,8 @@ export function SettingsModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Settings"
-      subtitle="Publishing to GitHub and the details shown on your public site."
+      title={t('settings.title')}
+      subtitle={t('settings.subtitle')}
       size="lg"
     >
       {notice ? (
@@ -165,45 +192,106 @@ export function SettingsModal({
         </div>
       ) : null}
 
+      <section className="settings-section" aria-label={t('settings.appearance.title')}>
+        <div className="settings-section-head">
+          <span className="settings-icon" aria-hidden="true">
+            <Palette size={17} />
+          </span>
+          <div>
+            <h3>{t('settings.appearance.title')}</h3>
+            <p>{t('settings.appearance.desc')}</p>
+          </div>
+        </div>
+
+        <div className="pref-grid">
+          <div className="pref-field">
+            <span className="pref-field-label" id="settings-theme-label">
+              {t('settings.appearance.theme')}
+            </span>
+            <div
+              className="segmented segmented-3"
+              role="radiogroup"
+              aria-labelledby="settings-theme-label"
+            >
+              {THEME_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.theme === option.value}
+                  className={`segment${prefs.theme === option.value ? ' is-active' : ''}`}
+                  onClick={() => setTheme(option.value)}
+                >
+                  {option.icon}
+                  <span>{t(option.labelKey)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="pref-field">
+            <span className="pref-field-label" id="settings-lang-label">
+              {t('settings.appearance.language')}
+            </span>
+            <div
+              className="segmented segmented-2"
+              role="radiogroup"
+              aria-labelledby="settings-lang-label"
+            >
+              {LANG_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={lang === option.value}
+                  className={`segment${lang === option.value ? ' is-active' : ''}`}
+                  onClick={() => setLang(option.value)}
+                  lang={option.value === 'zh' ? 'zh-CN' : 'en'}
+                >
+                  <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="settings-section">
         <div className="settings-section-head">
           <span className="settings-icon" aria-hidden="true">
             <CloudUpload size={17} />
           </span>
           <div>
-            <h3>Publishing to GitHub</h3>
-            <p>Set this up once. Pressing Publish uses these details to commit and push.</p>
+            <h3>{t('settings.publishing.title')}</h3>
+            <p>{t('settings.publishing.desc')}</p>
           </div>
         </div>
 
         <div className="repo-help">
-          <span>No GitHub repository yet?</span>
+          <span>{t('settings.publishing.noRepo')}</span>
           <button
             type="button"
             className="link-btn"
             onClick={() => window.daily.openExternal(createRepoUrl)}
           >
-            Create an empty repository
+            {t('settings.publishing.createRepo')}
             <ExternalLink size={12} />
           </button>
-          <span className="repo-help-note">
-            GitHub Pages needs a public repository on the free plan. Leave README, .gitignore, and License unchecked.
-          </span>
+          <span className="repo-help-note">{t('settings.publishing.repoNote')}</span>
         </div>
 
         <div className="form-grid">
           <label className="field">
-            <span>Commit name</span>
+            <span>{t('settings.publishing.name')}</span>
             <input
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Your name (shown in commit history)"
+              placeholder={t('settings.publishing.namePlaceholder')}
               spellCheck={false}
             />
           </label>
           <label className="field">
-            <span>Commit email</span>
+            <span>{t('settings.publishing.email')}</span>
             <input
               type="email"
               value={email}
@@ -213,7 +301,7 @@ export function SettingsModal({
             />
           </label>
           <label className="field field-full">
-            <span>GitHub repository URL</span>
+            <span>{t('settings.publishing.remote')}</span>
             <input
               type="text"
               value={remoteUrl}
@@ -221,10 +309,7 @@ export function SettingsModal({
               placeholder="https://github.com/your-username/daybook.git"
               spellCheck={false}
             />
-            <small>
-              HTTPS and SSH addresses both work (for example git@github.com:username/daybook.git). Pushing uses the Git
-              credentials or SSH key already on this Mac.
-            </small>
+            <small>{t('settings.publishing.remoteHelp')}</small>
           </label>
         </div>
 
@@ -232,14 +317,14 @@ export function SettingsModal({
           <div className="pages-line">
             <Globe size={14} />
             <span>
-              Live site: <code>{git.pagesUrl}</code>
+              {t('settings.publishing.liveSite')} <code>{git.pagesUrl}</code>
             </span>
             <button
               type="button"
               className="link-btn"
               onClick={() => window.daily.openOnline()}
             >
-              Open
+              {t('settings.publishing.open')}
               <ExternalLink size={12} />
             </button>
           </div>
@@ -252,11 +337,11 @@ export function SettingsModal({
               {gitMessage.text}
             </span>
           ) : (
-            <span className="form-hint">Stored only in this repository&rsquo;s .git/config, never uploaded anywhere else.</span>
+            <span className="form-hint">{t('settings.publishing.hint')}</span>
           )}
           <button type="button" className="btn-primary" onClick={handleSaveGit} disabled={savingGit}>
             {savingGit ? <LoaderCircle size={14} className="spin" /> : null}
-            Save publishing settings
+            {t('settings.publishing.save')}
           </button>
         </div>
       </section>
@@ -267,14 +352,14 @@ export function SettingsModal({
             <NotebookPen size={17} />
           </span>
           <div>
-            <h3>Site details</h3>
-            <p>Shown on the public site&rsquo;s home page, footer, and browser title.</p>
+            <h3>{t('settings.site.title')}</h3>
+            <p>{t('settings.site.desc')}</p>
           </div>
         </div>
 
         <div className="form-grid">
           <label className="field">
-            <span>Site title</span>
+            <span>{t('settings.site.siteTitle')}</span>
             <input
               type="text"
               value={site.title}
@@ -283,41 +368,64 @@ export function SettingsModal({
             />
           </label>
           <label className="field">
-            <span>Author</span>
+            <span>{t('settings.site.author')}</span>
             <input
               type="text"
               value={site.author}
               onChange={(event) => setSite({ ...site, author: event.target.value })}
-              placeholder="Your name"
+              placeholder={t('settings.site.authorPlaceholder')}
             />
           </label>
           <label className="field field-full">
-            <span>Subtitle</span>
+            <span>{t('settings.site.subtitle')}</span>
             <input
               type="text"
               value={site.subtitle}
               onChange={(event) => setSite({ ...site, subtitle: event.target.value })}
-              placeholder="The big headline on the home page"
+              placeholder={t('settings.site.subtitlePlaceholder')}
             />
           </label>
           <label className="field field-full">
-            <span>Short description</span>
+            <span>{t('settings.site.description')}</span>
             <textarea
               rows={2}
               value={site.description}
               onChange={(event) => setSite({ ...site, description: event.target.value })}
-              placeholder="A sentence about this notebook"
+              placeholder={t('settings.site.descriptionPlaceholder')}
             />
           </label>
           <label className="field field-full">
-            <span>Footer text</span>
+            <span>{t('settings.site.footer')}</span>
             <input
               type="text"
               value={site.footer}
               onChange={(event) => setSite({ ...site, footer: event.target.value })}
-              placeholder="Written in Markdown, one day at a time."
+              placeholder={t('settings.site.footerPlaceholder')}
             />
           </label>
+          <div className="field field-full">
+            <span>{t('settings.site.language')}</span>
+            <div
+              className="segmented segmented-2 segmented-inline"
+              role="radiogroup"
+              aria-label={t('settings.site.language')}
+            >
+              {LANG_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={site.lang === option.value}
+                  className={`segment${site.lang === option.value ? ' is-active' : ''}`}
+                  onClick={() => setSite({ ...site, lang: option.value })}
+                  lang={option.value === 'zh' ? 'zh-CN' : 'en'}
+                >
+                  <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+            <small>{t('settings.site.languageHelp')}</small>
+          </div>
         </div>
 
         <div className="form-actions">
@@ -327,11 +435,11 @@ export function SettingsModal({
               {siteMessage.text}
             </span>
           ) : (
-            <span className="form-hint">The About page lives in content/about.md and can be edited in any text editor.</span>
+            <span className="form-hint">{t('settings.site.hint')}</span>
           )}
           <button type="button" className="btn-primary" onClick={handleSaveSite} disabled={savingSite}>
             {savingSite ? <LoaderCircle size={14} className="spin" /> : null}
-            Save site details
+            {t('settings.site.save')}
           </button>
         </div>
       </section>
@@ -342,8 +450,8 @@ export function SettingsModal({
             <HardDrive size={17} />
           </span>
           <div>
-            <h3>Journal folder</h3>
-            <p>Every entry, image, and site setting lives in this local folder.</p>
+            <h3>{t('settings.folder.title')}</h3>
+            <p>{t('settings.folder.desc')}</p>
           </div>
         </div>
         <div className="folder-row">
@@ -357,7 +465,7 @@ export function SettingsModal({
               onClick={() => window.daily.revealRepo()}
             >
               <FolderOpen size={14} />
-              Reveal in Finder
+              {t('settings.folder.reveal')}
             </button>
             <button
               type="button"
@@ -366,7 +474,7 @@ export function SettingsModal({
               disabled={choosingFolder}
             >
               {choosingFolder ? <LoaderCircle size={14} className="spin" /> : null}
-              Change folder…
+              {t('settings.folder.change')}
             </button>
           </div>
         </div>

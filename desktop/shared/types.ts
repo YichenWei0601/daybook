@@ -1,3 +1,11 @@
+export type Lang = 'en' | 'zh';
+export type ThemePref = 'light' | 'dark' | 'system';
+
+export interface Prefs {
+  lang: Lang;
+  theme: ThemePref;
+}
+
 export interface SiteConfig {
   title: string;
   subtitle: string;
@@ -129,6 +137,8 @@ export interface ChooseRepoResult {
 export type ViewMode = 'split' | 'write' | 'preview';
 
 export interface DailyApi {
+  initialPrefs: Prefs;
+  setPrefs(patch: Partial<Prefs>): Promise<Prefs>;
   getState(): Promise<AppState>;
   chooseRepoRoot(): Promise<ChooseRepoResult>;
   openExternal(url: string): Promise<boolean>;

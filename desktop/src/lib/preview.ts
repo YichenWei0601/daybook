@@ -14,6 +14,6 @@ export function resolvePreviewImage(src: string): string {
   return src;
 }
 
-export function renderPreviewMarkdown(markdown: string): string {
-  return renderMarkdown(markdown, { imageResolver: resolvePreviewImage }).html;
+export function renderPreviewMarkdown(markdown: string, lang = 'en'): string {
+  return renderMarkdown(markdown, { imageResolver: resolvePreviewImage, lang }).html;
 }

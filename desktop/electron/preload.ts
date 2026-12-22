@@ -1,7 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DailyApi, SavePostPayload, SiteConfig } from '../shared/types';
+import type { DailyApi, Prefs, SavePostPayload, SiteConfig } from '../shared/types';
 
 const api: DailyApi = {
+  // Read synchronously before the page renders so the first paint already has
+  // the saved language and colour theme.
+  initialPrefs: ipcRenderer.sendSync('prefs:getSync') as Prefs,
+  setPrefs: (patch: Partial<Prefs>) => ipcRenderer.invoke('prefs:set', patch),
   getState: () => ipcRenderer.invoke('app:getState'),
   chooseRepoRoot: () => ipcRenderer.invoke('app:chooseRepoRoot'),
   openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),

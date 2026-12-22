@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   type MenuItemConstructorOptions,
   type OpenDialogOptions,
   protocol,
@@ -14,11 +15,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  appT,
   createDailyPost,
   DEFAULT_SITE_CONFIG,
   isValidSlug,
   loadPost,
   loadPosts,
+  normalizeLang,
+  normalizeTheme,
   postFilePath,
   readSiteConfig,
   savePost,
@@ -26,6 +30,7 @@ import {
   todayString,
   writeSiteConfig,
 } from '@daily/core';
+import type { Prefs } from '../shared/types';
 import {
   emptyGitState,
   getGitState,
@@ -50,6 +55,8 @@ const IMAGE_MIME: Record<string, string> = {
 
 interface Settings {
   repoRoot?: string | null;
+  lang?: string;
+  theme?: string;
 }
 
 let settings: Settings = {};
@@ -103,6 +110,25 @@ function persistSettings(): void {
   }
 }
 
+/* ---------- Preferences (language + theme) ---------- */
+
+function currentPrefs(): Prefs {
+  return {
+    lang: normalizeLang(settings.lang) as Prefs['lang'],
+    theme: normalizeTheme(settings.theme) as Prefs['theme'],
+  };
+}
+
+function tr(key: string, vars?: Record<string, string | number>): string {
+  return appT(currentPrefs().lang, key, vars);
+}
+
+function windowBackground(prefs: Prefs): string {
+  if (prefs.theme === 'dark') return '#0e0e0d';
+  if (prefs.theme === 'light') return '#fbfbf9';
+  return nativeTheme.shouldUseDarkColors ? '#0e0e0d' : '#fbfbf9';
+}
+
 /* ---------- Repo / content helpers ---------- */
 
 function isValidRepoRoot(dir: string | null | undefined): dir is string {
@@ -131,7 +157,7 @@ function detectRepoRoot(): string | null {
 }
 
 function contentDir(): string {
-  if (!repoRoot) throw new Error('No journal folder selected.');
+  if (!repoRoot) throw new Error(tr('dialog.noFolder'));
   return path.join(repoRoot, 'content');
 }
 
@@ -164,16 +190,16 @@ function normalizedImageExtension(name: string, buffer: Buffer): string {
   if (ext === 'svg' || ext === 'svgz') ext = 'svg';
   if (!IMAGE_EXTENSIONS.has(ext)) {
     const detected = detectImageExtension(buffer);
-    if (!detected) throw new Error('Unsupported image format. Use PNG, JPG, GIF, WebP, AVIF, or SVG.');
+    if (!detected) throw new Error(tr('dialog.imageUnsupported'));
     ext = detected;
   }
   return ext;
 }
 
 function writeImageBuffer(name: string, raw: Buffer): string {
-  if (!repoRoot) throw new Error('No journal folder selected.');
-  if (raw.length === 0) throw new Error('The image is empty.');
-  if (raw.length > MAX_IMAGE_BYTES) throw new Error('The image is larger than 30 MB and cannot be saved.');
+  if (!repoRoot) throw new Error(tr('dialog.noFolder'));
+  if (raw.length === 0) throw new Error(tr('dialog.imageEmpty'));
+  if (raw.length > MAX_IMAGE_BYTES) throw new Error(tr('dialog.imageTooLargeSave'));
   const ext = normalizedImageExtension(name, raw);
   const now = new Date();
   const year = String(now.getFullYear());
@@ -304,6 +330,27 @@ function showOpenDialog(options: OpenDialogOptions) {
 function registerIpc(): void {
   ipcMain.handle('app:getState', () => getAppState());
 
+  ipcMain.on('prefs:getSync', (event) => {
+    event.returnValue = currentPrefs();
+  });
+
+  ipcMain.handle('prefs:set', (_event, patch: Partial<Prefs> | undefined) => {
+    const current = currentPrefs();
+    const next: Prefs = {
+      lang: normalizeLang(patch?.lang ?? current.lang) as Prefs['lang'],
+      theme: normalizeTheme(patch?.theme ?? current.theme) as Prefs['theme'],
+    };
+    settings.lang = next.lang;
+    settings.theme = next.theme;
+    persistSettings();
+    nativeTheme.themeSource = next.theme;
+    buildMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(windowBackground(next));
+    }
+    return next;
+  });
+
   // The renderer flushes pending edits on `app:before-close`, then signals here.
   ipcMain.on('app:close-ready', (event) => {
     if (mainWindow && event.sender === mainWindow.webContents && closeHandshake) {
@@ -313,17 +360,15 @@ function registerIpc(): void {
 
   ipcMain.handle('app:chooseRepoRoot', async () => {
     const result = await showOpenDialog({
-      title: 'Choose journal folder',
-      message: 'Choose the repository root that contains the content folder',
-      buttonLabel: 'Choose folder',
+      title: tr('dialog.chooseFolderTitle'),
+      message: tr('dialog.chooseFolderMessage'),
+      buttonLabel: tr('dialog.chooseFolderButton'),
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || !result.filePaths[0]) return { canceled: true };
     const chosen = path.resolve(result.filePaths[0]);
     if (!isValidRepoRoot(chosen)) {
-      return {
-        error: 'That folder has no content/posts directory. Choose the root of your Daybook repository.'
-      };
+      return { error: tr('dialog.noPosts') };
     }
     await switchRepoRoot(chosen);
     return { state: await getAppState() };
@@ -342,19 +387,19 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('posts:createToday', async () => {
-    const result = createDailyPost(contentDir(), todayString());
+    const result = createDailyPost(contentDir(), todayString(), { lang: currentPrefs().lang });
     return result;
   });
 
   ipcMain.handle('posts:read', async (_event, slug: string) => {
-    if (!isValidSlug(slug)) throw new Error('Invalid entry filename.');
+    if (!isValidSlug(slug)) throw new Error(tr('dialog.invalidSlug'));
     return loadPost(contentDir(), slug);
   });
 
   ipcMain.handle(
     'posts:save',
     async (_event, payload: { slug: string; meta: Record<string, unknown>; body: string }) => {
-      if (!payload || !isValidSlug(payload.slug)) throw new Error('Invalid entry filename.');
+      if (!payload || !isValidSlug(payload.slug)) throw new Error(tr('dialog.invalidSlug'));
       const post = savePost(contentDir(), {
         slug: payload.slug,
         meta: payload.meta || {},
@@ -365,7 +410,7 @@ function registerIpc(): void {
   );
 
   ipcMain.handle('posts:delete', async (_event, slug: string) => {
-    if (!isValidSlug(slug)) throw new Error('Invalid entry filename.');
+    if (!isValidSlug(slug)) throw new Error(tr('dialog.invalidSlug'));
     const file = postFilePath(contentDir(), slug);
     await shell.trashItem(file);
     return { ok: true };
@@ -378,17 +423,17 @@ function registerIpc(): void {
 
   ipcMain.handle('images:pick', async () => {
     const result = await showOpenDialog({
-      title: 'Insert images',
-      buttonLabel: 'Insert',
+      title: tr('dialog.pickImagesTitle'),
+      buttonLabel: tr('dialog.pickImagesButton'),
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }],
+      filters: [{ name: tr('dialog.imagesFilter'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }],
     });
     if (result.canceled) return [];
     const saved: string[] = [];
     for (const file of result.filePaths) {
       const stat = await fs.promises.stat(file);
       if (stat.size > MAX_IMAGE_BYTES) {
-        throw new Error(`“${path.basename(file)}” is larger than 30 MB and cannot be inserted.`);
+        throw new Error(tr('dialog.imageTooLarge', { name: path.basename(file) }));
       }
       const data = await fs.promises.readFile(file);
       saved.push(writeImageBuffer(path.basename(file), data));
@@ -404,14 +449,14 @@ function registerIpc(): void {
       const view = rawData as ArrayBufferView;
       buffer = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
     } else if (rawData instanceof ArrayBuffer) buffer = Buffer.from(rawData);
-    else throw new Error('Could not read the image data.');
+    else throw new Error(tr('dialog.imageReadFailed'));
     const assetPath = writeImageBuffer(payload?.name || 'image.png', buffer);
     return { path: assetPath };
   });
 
   ipcMain.handle('site:openLocal', async (_event, slug?: string) => {
     const server = await ensurePreviewServer();
-    if (!server) throw new Error('The local preview server could not start. Check whether the port is in use.');
+    if (!server) throw new Error(tr('dialog.previewStartFailed'));
     const target = isValidSlug(slug || '') ? `posts/${encodeURIComponent(slug as string)}/` : '';
     const url = `${server.url}${target}`;
     await shell.openExternal(url);
@@ -433,18 +478,21 @@ function registerIpc(): void {
 
   ipcMain.handle('git:upload', async (_event, options?: { pullRebase?: boolean }) => {
     if (!repoRoot) {
-      return { ok: false, code: 'not-repo', message: 'No journal folder selected.' };
+      return { ok: false, code: 'not-repo', message: tr('dialog.noFolder') };
     }
-    return uploadChanges(repoRoot, { pullRebase: Boolean(options?.pullRebase) });
+    return uploadChanges(repoRoot, {
+      pullRebase: Boolean(options?.pullRebase),
+      lang: currentPrefs().lang,
+    });
   });
 
   ipcMain.handle(
     'git:setup',
     async (_event, payload: { name: string; email: string; remoteUrl: string }) => {
       if (!repoRoot) {
-        return { ok: false, message: 'No journal folder selected.' };
+        return { ok: false, message: tr('dialog.noFolder') };
       }
-      return setupGit(repoRoot, payload || {});
+      return setupGit(repoRoot, payload || {}, currentPrefs().lang);
     }
   );
 }
@@ -458,6 +506,8 @@ function sendMenuAction(action: string): void {
 }
 
 function buildMenu(): void {
+  const lang = currentPrefs().lang;
+  const m = (key: string, vars?: Record<string, string | number>) => appT(lang, key, vars);
   const isMac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [];
 
@@ -465,28 +515,28 @@ function buildMenu(): void {
     template.push({
       label: APP_NAME,
       submenu: [
-        { role: 'about', label: `About ${APP_NAME}` },
+        { role: 'about', label: m('menu.about', { app: APP_NAME }) },
         { type: 'separator' },
-        { label: 'Settings…', accelerator: 'Command+,', click: () => sendMenuAction('settings') },
+        { label: m('menu.settings'), accelerator: 'Command+,', click: () => sendMenuAction('settings') },
         { type: 'separator' },
-        { role: 'hide', label: `Hide ${APP_NAME}` },
-        { role: 'hideOthers', label: 'Hide Others' },
-        { role: 'unhide', label: 'Show All' },
+        { role: 'hide', label: m('menu.hide', { app: APP_NAME }) },
+        { role: 'hideOthers', label: m('menu.hideOthers') },
+        { role: 'unhide', label: m('menu.showAll') },
         { type: 'separator' },
-        { role: 'quit', label: `Quit ${APP_NAME}` },
+        { role: 'quit', label: m('menu.quitApp', { app: APP_NAME }) },
       ],
     });
   }
 
   template.push({
-    label: 'File',
+    label: m('menu.file'),
     submenu: [
-      { label: "Write Today's Entry", accelerator: 'CommandOrControl+N', click: () => sendMenuAction('new-today') },
-      { label: 'Save', accelerator: 'CommandOrControl+S', click: () => sendMenuAction('save') },
+      { label: m('menu.newToday'), accelerator: 'CommandOrControl+N', click: () => sendMenuAction('new-today') },
+      { label: m('menu.save'), accelerator: 'CommandOrControl+S', click: () => sendMenuAction('save') },
       { type: 'separator' },
-      { label: 'Publish to GitHub', accelerator: 'CommandOrControl+Shift+U', click: () => sendMenuAction('upload') },
+      { label: m('menu.publish'), accelerator: 'CommandOrControl+Shift+U', click: () => sendMenuAction('upload') },
       {
-        label: 'Open Local Preview',
+        label: m('menu.openLocal'),
         accelerator: 'CommandOrControl+Shift+P',
         click: () => sendMenuAction('open-local'),
       },
@@ -494,60 +544,68 @@ function buildMenu(): void {
       ...(isMac
         ? []
         : ([
-            { label: 'Settings…', accelerator: 'Control+,', click: () => sendMenuAction('settings') },
+            { label: m('menu.settings'), accelerator: 'Control+,', click: () => sendMenuAction('settings') },
             { type: 'separator' },
-            { role: 'quit', label: 'Quit' },
+            { role: 'quit', label: m('menu.quit') },
           ] as MenuItemConstructorOptions[])),
     ],
   });
 
   template.push({
-    label: 'Edit',
+    label: m('menu.edit'),
     submenu: [
-      { role: 'undo', label: 'Undo' },
-      { role: 'redo', label: 'Redo' },
+      { role: 'undo', label: m('menu.undo') },
+      { role: 'redo', label: m('menu.redo') },
       { type: 'separator' },
-      { role: 'cut', label: 'Cut' },
-      { role: 'copy', label: 'Copy' },
-      { role: 'paste', label: 'Paste' },
-      { role: 'selectAll', label: 'Select All' },
+      { role: 'cut', label: m('menu.cut') },
+      { role: 'copy', label: m('menu.copy') },
+      { role: 'paste', label: m('menu.paste') },
+      { role: 'selectAll', label: m('menu.selectAll') },
     ],
   });
 
   template.push({
-    label: 'View',
+    label: m('menu.view'),
     submenu: [
-      { label: 'Split View', click: () => sendMenuAction('view-split') },
-      { label: 'Write', click: () => sendMenuAction('view-write') },
-      { label: 'Preview', click: () => sendMenuAction('view-preview') },
+      { label: m('menu.splitView'), click: () => sendMenuAction('view-split') },
+      { label: m('menu.write'), click: () => sendMenuAction('view-write') },
+      { label: m('menu.preview'), click: () => sendMenuAction('view-preview') },
       { type: 'separator' },
-      { role: 'resetZoom', label: 'Actual Size' },
-      { role: 'zoomIn', label: 'Zoom In' },
-      { role: 'zoomOut', label: 'Zoom Out' },
+      { role: 'resetZoom', label: m('menu.actualSize') },
+      { role: 'zoomIn', label: m('menu.zoomIn') },
+      { role: 'zoomOut', label: m('menu.zoomOut') },
       { type: 'separator' },
-      { role: 'togglefullscreen', label: 'Toggle Full Screen' },
+      { role: 'togglefullscreen', label: m('menu.toggleFullScreen') },
       ...(process.env.VITE_DEV_SERVER_URL || process.env.DAILY_DEVTOOLS
         ? ([
             { type: 'separator' },
-            { role: 'reload', label: 'Reload' },
-            { role: 'toggleDevTools', label: 'Developer Tools' },
+            { role: 'reload', label: m('menu.reload') },
+            { role: 'toggleDevTools', label: m('menu.devTools') },
           ] as MenuItemConstructorOptions[])
         : []),
     ],
   });
 
   template.push({
-    label: 'Window',
+    label: m('menu.window'),
     submenu: isMac
-      ? [{ role: 'minimize', label: 'Minimize' }, { role: 'zoom', label: 'Zoom' }, { type: 'separator' }, { role: 'front', label: 'Bring All to Front' }]
-      : [{ role: 'minimize', label: 'Minimize' }, { role: 'close', label: 'Close' }],
+      ? [
+          { role: 'minimize', label: m('menu.minimize') },
+          { role: 'zoom', label: m('menu.zoom') },
+          { type: 'separator' },
+          { role: 'front', label: m('menu.bringAll') },
+        ]
+      : [
+          { role: 'minimize', label: m('menu.minimize') },
+          { role: 'close', label: m('menu.close') },
+        ],
   });
 
   template.push({
     role: 'help',
-    label: 'Help',
+    label: m('menu.help'),
     submenu: [
-      { label: 'Reveal Journal Folder in Finder', click: () => sendMenuAction('reveal') },
+      { label: m('menu.reveal'), click: () => sendMenuAction('reveal') },
     ],
   });
 
@@ -561,7 +619,7 @@ function createWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     title: APP_NAME,
-    backgroundColor: '#fbfbf9',
+    backgroundColor: windowBackground(currentPrefs()),
     show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 18, y: 17 },
@@ -649,6 +707,12 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     settings = loadSettings();
+    nativeTheme.themeSource = currentPrefs().theme;
+    nativeTheme.on('updated', () => {
+      if (mainWindow && !mainWindow.isDestroyed() && currentPrefs().theme === 'system') {
+        mainWindow.setBackgroundColor(windowBackground(currentPrefs()));
+      }
+    });
     repoRoot = detectRepoRoot();
     if (repoRoot && !settings.repoRoot) {
       settings.repoRoot = repoRoot;

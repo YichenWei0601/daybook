@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.js",
     "./markdown": "./src/markdown.js",
-    "./dates": "./src/dates.js"
+    "./dates": "./src/dates.js",
+    "./i18n": "./src/i18n.js"
   },
   "dependencies": {
     "highlight.js": "^11.11.1",

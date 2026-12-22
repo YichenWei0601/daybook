@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { usePrefs } from '../lib/prefs';
 
 interface ModalProps {
   open: boolean;
@@ -22,6 +23,7 @@ export function Modal({
   headerExtra,
   closable = true,
 }: ModalProps) {
+  const { t } = usePrefs();
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -61,8 +63,8 @@ export function Modal({
                 type="button"
                 className="icon-btn modal-close"
                 onClick={onClose}
-                aria-label="Close"
-                title="Close"
+                aria-label={t('common.close')}
+                title={t('common.close')}
               >
                 <X size={18} />
               </button>

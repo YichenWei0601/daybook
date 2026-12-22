@@ -1,5 +1,6 @@
 export * from './config.js';
 export * from './content.js';
+export * from './i18n.js';
 export * from './markdown.js';
 export {
   ASSET_VERSION,

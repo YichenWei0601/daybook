@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { GitBranch, PenLine, Search, Settings, X } from 'lucide-react';
 import type { GitState, PostMeta, SiteConfig } from '../../shared/types';
-import { dateParts, groupByMonth, todayString } from '../lib/format';
+import { dateParts, displayTitle, formatMonthYear, groupByMonth, todayString } from '../lib/format';
+import { usePrefs } from '../lib/prefs';
 
 interface SidebarProps {
   config: SiteConfig;
@@ -15,15 +16,17 @@ interface SidebarProps {
   onOpenSettings: () => void;
 }
 
-export function gitSummary(git: GitState): { text: string; tone: 'ok' | 'dirty' | 'warn' } {
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+export function gitSummary(git: GitState, t: Translate): { text: string; tone: 'ok' | 'dirty' | 'warn' } {
   const branch = git.branch || 'main';
-  if (!git.isRepo) return { text: 'Git not initialized', tone: 'warn' };
-  if (!git.remoteUrl) return { text: 'GitHub not connected', tone: 'warn' };
-  if (!git.hasIdentity) return { text: 'Commit name and email missing', tone: 'warn' };
-  if (git.changeCount > 0) return { text: `${branch} · ${git.changeCount} unpublished`, tone: 'dirty' };
-  if (git.ahead > 0) return { text: `${branch} · ${git.ahead} to push`, tone: 'dirty' };
-  if (git.behind > 0) return { text: `${branch} · ${git.behind} behind remote`, tone: 'warn' };
-  return { text: `${branch} · Up to date`, tone: 'ok' };
+  if (!git.isRepo) return { text: t('sidebar.git.notRepo'), tone: 'warn' };
+  if (!git.remoteUrl) return { text: t('sidebar.git.noRemote'), tone: 'warn' };
+  if (!git.hasIdentity) return { text: t('sidebar.git.noIdentity'), tone: 'warn' };
+  if (git.changeCount > 0) return { text: t('sidebar.git.unpublished', { branch, count: git.changeCount }), tone: 'dirty' };
+  if (git.ahead > 0) return { text: t('sidebar.git.toPush', { branch, count: git.ahead }), tone: 'dirty' };
+  if (git.behind > 0) return { text: t('sidebar.git.behind', { branch, count: git.behind }), tone: 'warn' };
+  return { text: t('sidebar.git.synced', { branch }), tone: 'ok' };
 }
 
 export function Sidebar({
@@ -37,9 +40,10 @@ export function Sidebar({
   onNewToday,
   onOpenSettings,
 }: SidebarProps) {
+  const { lang, t, tp } = usePrefs();
   const todaySlug = todayString();
   const todayExists = posts.some((post) => post.slug === todaySlug);
-  const summary = gitSummary(git);
+  const summary = gitSummary(git, t);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -50,23 +54,21 @@ export function Sidebar({
     });
   }, [posts, search]);
 
-  const groups = useMemo(() => groupByMonth(filtered), [filtered]);
+  const groups = useMemo(() => groupByMonth(filtered, lang), [filtered, lang]);
 
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
         <div className="sidebar-brand">
           <span className="sidebar-brand-name">{config.title || 'Daybook'}</span>
-          <span className="sidebar-brand-count">
-            {posts.length} {posts.length === 1 ? 'entry' : 'entries'}
-          </span>
+          <span className="sidebar-brand-count">{tp('counts.entries', posts.length)}</span>
         </div>
       </div>
 
       <div className="sidebar-actions">
         <button type="button" className="new-entry-btn" onClick={onNewToday}>
           <PenLine size={15} strokeWidth={1.8} />
-          <span>{todayExists ? "Open today's entry" : "Write today's entry"}</span>
+          <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
           <kbd>⌘N</kbd>
         </button>
         <label className="sidebar-search">
@@ -75,16 +77,16 @@ export function Sidebar({
             type="search"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search entries"
+            placeholder={t('sidebar.searchPlaceholder')}
             spellCheck={false}
-            aria-label="Search entries"
+            aria-label={t('sidebar.searchAria')}
           />
           {search ? (
             <button
               type="button"
               className="search-clear"
               onClick={() => onSearchChange('')}
-              aria-label="Clear search"
+              aria-label={t('sidebar.clearSearch')}
             >
               <X size={12} />
             </button>
@@ -97,62 +99,67 @@ export function Sidebar({
           <div className="sidebar-empty">
             {posts.length === 0 ? (
               <>
-                <p>No entries yet</p>
-                <span>Start with today&rsquo;s entry above.</span>
+                <p>{t('sidebar.noEntries')}</p>
+                <span>{t('sidebar.noEntriesHint')}</span>
               </>
             ) : (
               <>
-                <p>No matching entries</p>
-                <span>Try a different search.</span>
+                <p>{t('sidebar.noMatches')}</p>
+                <span>{t('sidebar.noMatchesHint')}</span>
               </>
             )}
           </div>
         ) : (
-          groups.map((group) => (
-            <section
-              key={group.key}
-              className="sidebar-group"
-              aria-label={`${group.monthName} ${group.year}`}
-            >
-              <h2 className="sidebar-group-title">
-                <span className="sidebar-group-month">{group.monthName}</span>
-                <span className="sidebar-group-year">{group.year}</span>
-                <span className="sidebar-group-count">{group.posts.length}</span>
-              </h2>
-              <div className="sidebar-group-list">
-                {group.posts.map((post) => {
-                  const parts = dateParts(post.date);
-                  const active = post.slug === activeSlug;
-                  return (
-                    <button
-                      key={post.slug}
-                      type="button"
-                      className={`post-item${active ? ' is-active' : ''}`}
-                      onClick={() => onSelect(post.slug)}
-                      aria-current={active ? 'true' : undefined}
-                    >
-                      <span className="post-item-date" aria-hidden="true">
-                        <span className="post-item-day">{parts ? String(parts.day) : '--'}</span>
-                        <span className="post-item-wd">{parts?.weekdayShort || ''}</span>
-                      </span>
-                      <span className="post-item-main">
-                        <span className="post-item-title-row">
-                          <span className="post-item-title">{post.displayTitle}</span>
-                          {post.draft ? <span className="mini-draft">Draft</span> : null}
+          groups.map((group) => {
+            const monthYear = formatMonthYear(group.posts[0].date, lang);
+            return (
+              <section key={group.key} className="sidebar-group" aria-label={monthYear}>
+                <h2 className="sidebar-group-title">
+                  {lang === 'zh' ? (
+                    <span className="sidebar-group-month">{monthYear}</span>
+                  ) : (
+                    <>
+                      <span className="sidebar-group-month">{group.monthName}</span>
+                      <span className="sidebar-group-year">{group.year}</span>
+                    </>
+                  )}
+                  <span className="sidebar-group-count">{group.posts.length}</span>
+                </h2>
+                <div className="sidebar-group-list">
+                  {group.posts.map((post) => {
+                    const parts = dateParts(post.date, lang);
+                    const active = post.slug === activeSlug;
+                    return (
+                      <button
+                        key={post.slug}
+                        type="button"
+                        className={`post-item${active ? ' is-active' : ''}`}
+                        onClick={() => onSelect(post.slug)}
+                        aria-current={active ? 'true' : undefined}
+                      >
+                        <span className="post-item-date" aria-hidden="true">
+                          <span className="post-item-day">{parts ? String(parts.day) : '--'}</span>
+                          <span className="post-item-wd">{parts?.weekdayShort || ''}</span>
                         </span>
-                        <span className="post-item-excerpt">{post.excerpt || 'No content yet'}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))
+                        <span className="post-item-main">
+                          <span className="post-item-title-row">
+                            <span className="post-item-title">{displayTitle(post, lang)}</span>
+                            {post.draft ? <span className="mini-draft">{t('doc.draft')}</span> : null}
+                          </span>
+                          <span className="post-item-excerpt">{post.excerpt || t('sidebar.noContent')}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })
         )}
       </div>
 
       <div className="sidebar-foot">
-        <button type="button" className="git-pill" onClick={onOpenSettings} title="Open Settings">
+        <button type="button" className="git-pill" onClick={onOpenSettings} title={t('sidebar.openSettings')}>
           <GitBranch size={13} />
           <span className={`git-dot tone-${summary.tone}`} aria-hidden="true" />
           <span className="git-pill-text">{summary.text}</span>
@@ -161,8 +168,8 @@ export function Sidebar({
           type="button"
           className="icon-btn sidebar-settings-btn"
           onClick={onOpenSettings}
-          aria-label="Settings"
-          title="Settings"
+          aria-label={t('sidebar.settings')}
+          title={t('sidebar.settings')}
         >
           <Settings size={16} />
         </button>

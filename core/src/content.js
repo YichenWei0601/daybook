@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
+import { normalizeLang } from './i18n.js';
 import { excerpt, textStats } from './markdown.js';
 import {
   dateParts,
@@ -248,16 +249,32 @@ export function deletePost(contentDir, slug) {
   fs.unlinkSync(postFilePath(contentDir, slug));
 }
 
-export const DAILY_TEMPLATE_BODY = `## What happened today
+export const DAILY_TEMPLATE_BODIES = {
+  en: `## What happened today
 
 
 ## A thought or two
 
 
 ## For tomorrow
-`;
+`,
+  zh: `## 今天发生了什么
 
-export function createDailyPost(contentDir, date = todayString()) {
+
+## 一点想法
+
+
+## 明天想做的事
+`,
+};
+
+export const DAILY_TEMPLATE_BODY = DAILY_TEMPLATE_BODIES.en;
+
+export function dailyTemplateBody(lang = 'en') {
+  return DAILY_TEMPLATE_BODIES[normalizeLang(lang)] || DAILY_TEMPLATE_BODY;
+}
+
+export function createDailyPost(contentDir, date = todayString(), options = {}) {
   const safeDate = dateParts(date) ? date : todayString();
   const slug = safeDate;
   if (postExists(contentDir, slug)) {
@@ -274,6 +291,7 @@ export function createDailyPost(contentDir, date = todayString()) {
     cover: '',
     extra: {},
   };
-  const post = savePost(contentDir, { slug, meta, body: DAILY_TEMPLATE_BODY });
+  const body = options.body || dailyTemplateBody(options.lang);
+  const post = savePost(contentDir, { slug, meta, body });
   return { created: true, post };
 }

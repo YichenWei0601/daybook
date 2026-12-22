@@ -80,6 +80,13 @@ function setupFixture() {
     },
   });
 
+  // The shipped content/posts/ folder starts empty; add the sample entries kept
+  // under tests/fixtures/content to the throwaway repo for the checks below.
+  const samplePosts = path.join(here, 'fixtures', 'content', 'posts');
+  for (const name of fs.readdirSync(samplePosts)) {
+    fs.copyFileSync(path.join(samplePosts, name), path.join(repo, 'content', 'posts', name));
+  }
+
   git(repo, ['init', '-b', 'main']);
   // Rewrite the fake GitHub URL to a local bare repository so real pushes work offline.
   fs.mkdirSync(bare, { recursive: true });
@@ -93,30 +100,35 @@ const { repo, userData, bare } = fixture;
 const port = await freePort();
 log('fixture ready:', fixture.workspace);
 
-const app = await electron.launch({
-  args: [desktopDir],
-  cwd: desktopDir,
-  env: {
-    ...process.env,
-    DAILY_REPO_ROOT: repo,
-    DAILY_USER_DATA: userData,
-    DAILY_PORT: String(port),
-  },
-});
+async function launchApp() {
+  const instance = await electron.launch({
+    args: [desktopDir],
+    cwd: desktopDir,
+    env: {
+      ...process.env,
+      DAILY_REPO_ROOT: repo,
+      DAILY_USER_DATA: userData,
+      DAILY_PORT: String(port),
+    },
+  });
 
-// Capture external links instead of opening a real browser.
-await app.evaluate(({ shell }) => {
-  globalThis.__opened = [];
-  shell.openExternal = async (url) => {
-    globalThis.__opened.push(url);
-  };
-});
+  // Capture external links instead of opening a real browser.
+  await instance.evaluate(({ shell }) => {
+    globalThis.__opened = [];
+    shell.openExternal = async (url) => {
+      globalThis.__opened.push(url);
+    };
+  });
 
-const page = await app.firstWindow();
-page.on('pageerror', (error) => console.error('[pageerror]', error.message));
-page.on('console', (message) => {
-  if (message.type() === 'error') console.error('[console.error]', message.text());
-});
+  const win = await instance.firstWindow();
+  win.on('pageerror', (error) => console.error('[pageerror]', error.message));
+  win.on('console', (message) => {
+    if (message.type() === 'error') console.error('[console.error]', message.text());
+  });
+  return { instance, win };
+}
+
+let { instance: app, win: page } = await launchApp();
 
 const today = (() => {
   const d = new Date();
@@ -405,6 +417,7 @@ try {
   log('online site button opens GitHub Pages URL');
 
   // Delete current post -> moved to trash and next post opened.
+  assert.match(await page.locator('.doc-delete-btn').innerText(), /^delete$/i, 'delete button carries a visible label');
   await page.locator('.doc-delete-btn').click();
   await page.waitForSelector('.modal-card .btn-danger');
   await page.locator('.modal-card .btn-danger').click();
@@ -412,6 +425,133 @@ try {
   await waitFor(() => page.locator('#doc-title-input').inputValue().then((value) => value && value !== 'Test today'), { label: 'next post opened' });
   assert.equal((await fetch(`${baseUrl}/posts/${today}/`)).status, 404);
   log('delete moves file to trash and opens next entry:', await page.locator('#doc-title-input').inputValue());
+
+  // Appearance & language: dark theme and Chinese UI apply instantly and persist.
+  const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.locator('.sidebar-settings-btn').click();
+  await page.waitForSelector('.modal-card');
+  const appearanceSection = page.locator('.settings-section').nth(0);
+  assert.equal(await appearanceSection.locator('h3').innerText(), 'Appearance & language');
+  await appearanceSection.getByRole('radio', { name: 'Dark', exact: true }).click();
+  await waitFor(() => page.evaluate(() => document.documentElement.dataset.theme === 'dark'), { label: 'dark app theme' });
+  await page.waitForTimeout(250);
+  const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.notEqual(darkBg, lightBg, 'dark theme changes the app background');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.themeChoice), 'dark');
+  await screenshot(page, '05b-settings-dark-en');
+
+  await appearanceSection.getByRole('radio', { name: '简体中文', exact: true }).click();
+  await waitFor(() => page.evaluate(() => document.documentElement.lang === 'zh-CN' && document.documentElement.dataset.lang === 'zh'), { label: 'Chinese app language' });
+  await waitFor(() => page.locator('.modal-head-text h2').innerText().then((text) => text === '设置'), { label: 'Chinese settings heading' });
+  assert.equal(await appearanceSection.locator('h3').innerText(), '外观与语言');
+  assert.equal(await page.locator('.sidebar-brand-count').innerText(), '5 篇');
+  assert.equal(await page.locator('.new-entry-btn span').innerText(), '写今天的文章');
+  assert.match(await page.locator('.sidebar-group-title').first().innerText(), /2026年12月/);
+  assert.equal(await page.locator('.post-item-wd').first().innerText(), '周一');
+
+  // Prefs are stored in userData/settings.json before the IPC call resolves.
+  await waitFor(
+    () => {
+      try {
+        const saved = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+        return saved.lang === 'zh' && saved.theme === 'dark';
+      } catch {
+        return false;
+      }
+    },
+    { label: 'prefs written to settings.json' }
+  );
+  await page.locator('.modal-close').click();
+  await waitFor(() => page.locator('.modal-card').count().then((n) => n === 0));
+
+  // Main UI, preview and Markdown output are Chinese while entry content is untouched.
+  assert.deepEqual(await page.locator('.view-switch button').allInnerTexts(), ['分屏', '写作', '预览']);
+  assert.equal(await page.locator('.topbar-ghost span').innerText(), '本地预览');
+  assert.ok(['发布', '已发布'].includes(await page.locator('.upload-btn span').innerText()));
+  assert.equal(await page.getByRole('button', { name: '加粗 (⌘B)' }).count(), 1);
+  assert.equal(await page.locator('.pane-foot-hint').innerText(), '粘贴或拖入图片即可插入');
+  await page.locator('.post-item', { hasText: 'A Year of Journaling in Markdown' }).click();
+  await page.waitForSelector('.preview-inner .prose .code-block');
+  await waitFor(async () => (await page.locator('.preview-inner .pv-title').innerText()) === 'A Year of Journaling in Markdown');
+  assert.equal(await page.locator('.preview-inner .prose .callout-title').first().innerText(), '提示');
+  assert.equal(await page.locator('.preview-inner .prose .code-copy').first().innerText(), '复制');
+  assert.match(await page.locator('.preview-inner .pv-meta').innerText(), /分钟阅读/);
+  assert.match(await page.locator('.preview-inner .pv-meta').innerText(), /\d+ 字/);
+  assert.match(await page.locator('.pv-stamp-meta').innerText(), /2026年12月/);
+  await waitFor(() => page.locator('.save-state').innerText().then((text) => text.includes('已保存')), { label: 'Chinese saved indicator' });
+  await page.waitForTimeout(250);
+  await screenshot(page, '06b-app-zh-dark');
+  log('appearance & language: dark theme and Chinese UI apply instantly');
+
+  // Relaunch with the same user data: language and theme are restored before paint.
+  await app.close();
+  ({ instance: app, win: page } = await launchApp());
+  await page.waitForSelector('.app-shell', { timeout: 20000 });
+  await waitFor(() => page.locator('#doc-title-input').inputValue(), { label: 'post loaded after relaunch' });
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark', 'dark theme restored on relaunch');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.themeChoice), 'dark');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), 'zh', 'Chinese language restored on relaunch');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
+  assert.equal(await page.locator('.new-entry-btn span').innerText(), '写今天的文章');
+  assert.deepEqual(await page.locator('.view-switch button').allInnerTexts(), ['分屏', '写作', '预览']);
+  await page.waitForTimeout(300);
+  await screenshot(page, '06c-relaunch-zh-dark');
+  log('language and theme persist across app relaunch');
+
+  // Site language controls the website's default interface language.
+  await page.locator('.sidebar-settings-btn').click();
+  await page.waitForSelector('.modal-card');
+  const siteSection = page.locator('.settings-section').nth(2);
+  assert.equal(await siteSection.locator('h3').innerText(), '站点信息');
+  await siteSection.getByRole('radio', { name: '简体中文', exact: true }).click();
+  await siteSection.getByRole('button', { name: '保存站点信息' }).click();
+  await waitFor(
+    () => siteSection.locator('.form-message.is-ok').innerText().then((text) => text.includes('站点信息已保存')),
+    { label: 'Chinese site details saved' }
+  );
+  assert.equal(JSON.parse(fs.readFileSync(path.join(repo, 'content', 'site.json'), 'utf8')).lang, 'zh');
+  const zhHome = await (await fetch(`${baseUrl}/`)).text();
+  assert.match(zhHome, /<html lang="zh"/);
+  assert.match(zhHome, />文章</);
+  assert.match(zhHome, /第 \d+ 天 \/ 共 \d+ 天/);
+  assert.match(zhHome, /data-lang-choice="zh"/);
+  await screenshot(page, '06d-settings-zh-dark');
+  log('site language saves to site.json and local preview renders Chinese');
+
+  // Switch site and app back to English, theme back to System.
+  await siteSection.getByRole('radio', { name: 'English', exact: true }).click();
+  await siteSection.getByRole('button', { name: '保存站点信息' }).click();
+  await waitFor(
+    () => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(repo, 'content', 'site.json'), 'utf8')).lang === 'en';
+      } catch {
+        return false;
+      }
+    },
+    { label: 'site.json switched back to English' }
+  );
+  await waitFor(
+    () => page.locator('.settings-section').nth(2).locator('.form-message.is-ok').innerText().then((text) => text.includes('站点信息已保存')),
+    { label: 'site details saved message' }
+  );
+  assert.equal(JSON.parse(fs.readFileSync(path.join(repo, 'content', 'site.json'), 'utf8')).lang, 'en');
+  const enHome = await (await fetch(`${baseUrl}/`)).text();
+  assert.match(enHome, /<html lang="en"/);
+  assert.match(enHome, />Writing</);
+
+  const appearanceAgain = page.locator('.settings-section').nth(0);
+  await appearanceAgain.getByRole('radio', { name: 'English', exact: true }).click();
+  await waitFor(() => page.evaluate(() => document.documentElement.dataset.lang === 'en' && document.documentElement.lang === 'en'), { label: 'English app restored' });
+  await appearanceAgain.getByRole('radio', { name: 'System', exact: true }).click();
+  await waitFor(() => page.evaluate(() => document.documentElement.dataset.themeChoice === 'system'), { label: 'system theme restored' });
+  const savedSettings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+  assert.equal(savedSettings.lang, 'en');
+  assert.equal(savedSettings.theme, 'system');
+  await page.locator('.modal-close').click();
+  await waitFor(() => page.locator('.modal-card').count().then((n) => n === 0));
+  assert.equal(await page.locator('.topbar-ghost span').innerText(), 'Local preview');
+  log('app and site language switch back to English; theme back to System');
 
   await screenshot(page, '08-final');
   console.log('\n✓ Electron app e2e checks passed');

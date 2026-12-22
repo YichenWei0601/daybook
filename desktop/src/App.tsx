@@ -62,14 +62,17 @@ import {
   draftMetaFromPost,
   filenameForImage,
   formatDate,
+  formatMonthYearShort,
   formatSavedTime,
   friendlyError,
   metaFromPostFull,
   todayString,
 } from './lib/format';
 import { renderPreviewMarkdown, resolvePreviewImage } from './lib/preview';
+import { usePrefs } from './lib/prefs';
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
 interface LatestSnapshot {
   slug: string | null;
@@ -87,33 +90,43 @@ interface ToastState {
   onAction?: () => void;
 }
 
-const VIEW_MODES: { id: ViewMode; label: string; title: string; icon: ReactNode }[] = [
-  { id: 'split', label: 'Split', title: 'Split view — write on the left, live preview on the right', icon: <Columns2 size={14} /> },
-  { id: 'write', label: 'Write', title: 'Focus mode — Markdown editor only', icon: <PenLine size={14} /> },
-  { id: 'preview', label: 'Preview', title: 'Preview — the rendered page only', icon: <Eye size={14} /> },
-];
+const VIEW_MODE_ICONS: Record<ViewMode, ReactNode> = {
+  split: <Columns2 size={14} />,
+  write: <PenLine size={14} />,
+  preview: <Eye size={14} />,
+};
 
-const TOOLBAR_GROUPS: { action: FormatAction; label: string; icon: ReactNode }[][] = [
-  [{ action: 'h2', label: 'Heading', icon: <Heading2 size={15} /> }],
-  [
-    { action: 'bold', label: 'Bold (⌘B)', icon: <Bold size={14} /> },
-    { action: 'italic', label: 'Italic (⌘I)', icon: <Italic size={14} /> },
-    { action: 'strike', label: 'Strikethrough (⌘⇧X)', icon: <Strikethrough size={14} /> },
-    { action: 'mark', label: 'Highlight ==text==', icon: <Highlighter size={14} /> },
-  ],
-  [
-    { action: 'quote', label: 'Quote', icon: <Quote size={14} /> },
-    { action: 'code', label: 'Inline code', icon: <Code size={14} /> },
-    { action: 'codeblock', label: 'Code block', icon: <SquareCode size={14} /> },
-  ],
-  [{ action: 'link', label: 'Link (⌘K)', icon: <Link2 size={14} /> }],
-  [
-    { action: 'list', label: 'Bullet list', icon: <List size={15} /> },
-    { action: 'ordered', label: 'Numbered list', icon: <ListOrdered size={15} /> },
-    { action: 'task', label: 'Task list', icon: <ListChecks size={15} /> },
-    { action: 'hr', label: 'Divider', icon: <Minus size={15} /> },
-  ],
-];
+function viewModes(t: Translate): { id: ViewMode; label: string; title: string; icon: ReactNode }[] {
+  return [
+    { id: 'split', label: t('view.split'), title: t('view.splitTitle'), icon: VIEW_MODE_ICONS.split },
+    { id: 'write', label: t('view.write'), title: t('view.writeTitle'), icon: VIEW_MODE_ICONS.write },
+    { id: 'preview', label: t('view.preview'), title: t('view.previewTitle'), icon: VIEW_MODE_ICONS.preview },
+  ];
+}
+
+function toolbarGroups(t: Translate): { action: FormatAction; label: string; icon: ReactNode }[][] {
+  return [
+    [{ action: 'h2', label: t('toolbar.heading'), icon: <Heading2 size={15} /> }],
+    [
+      { action: 'bold', label: t('toolbar.bold'), icon: <Bold size={14} /> },
+      { action: 'italic', label: t('toolbar.italic'), icon: <Italic size={14} /> },
+      { action: 'strike', label: t('toolbar.strike'), icon: <Strikethrough size={14} /> },
+      { action: 'mark', label: t('toolbar.mark'), icon: <Highlighter size={14} /> },
+    ],
+    [
+      { action: 'quote', label: t('toolbar.quote'), icon: <Quote size={14} /> },
+      { action: 'code', label: t('toolbar.code'), icon: <Code size={14} /> },
+      { action: 'codeblock', label: t('toolbar.codeblock'), icon: <SquareCode size={14} /> },
+    ],
+    [{ action: 'link', label: t('toolbar.link'), icon: <Link2 size={14} /> }],
+    [
+      { action: 'list', label: t('toolbar.list'), icon: <List size={15} /> },
+      { action: 'ordered', label: t('toolbar.ordered'), icon: <ListOrdered size={15} /> },
+      { action: 'task', label: t('toolbar.task'), icon: <ListChecks size={15} /> },
+      { action: 'hr', label: t('toolbar.hr'), icon: <Minus size={15} /> },
+    ],
+  ];
+}
 
 function comparePosts(a: PostMeta, b: PostMeta): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
@@ -121,30 +134,33 @@ function comparePosts(a: PostMeta, b: PostMeta): number {
   return a.slug < b.slug ? 1 : -1;
 }
 
-function uploadErrorHint(result: UploadResult | null): string {
+function uploadErrorHint(result: UploadResult | null, t: Translate): string {
   if (!result) return '';
   const text = `${result.details || ''} ${result.message}`;
   switch (result.code) {
     case 'non-fast-forward':
-      return 'New commits were pushed from somewhere else. Pull and rebase them first, and Daybook will publish again automatically.';
+      return t('uploadHint.nonFastForward');
     case 'pull-failed':
-      return 'The automatic merge hit a conflict and was undone. Open a terminal in the journal folder, resolve it with git pull --rebase, then publish again.';
+      return t('uploadHint.pullFailed');
     case 'commit-failed':
-      return 'Git could not create the commit. Check the name and email in Settings, or read the Git output below.';
+      return t('uploadHint.commitFailed');
     case 'push-failed':
       if (/authentication|permission denied|could not read username|could not read password|terminal prompts disabled|publickey|access denied|403|401/i.test(text)) {
-        return 'GitHub authentication failed. With an HTTPS URL, make sure the macOS keychain holds your GitHub credentials. With an SSH URL, make sure your SSH key is added to your GitHub account.';
+        return t('uploadHint.pushAuth');
       }
       if (/could not resolve host|network|timed out|timeout|connection|unable to access|proxy/i.test(text)) {
-        return 'This looks like a network problem. Check your connection or proxy settings and try again.';
+        return t('uploadHint.pushNetwork');
       }
-      return 'Read the Git output below, fix the cause, and try again.';
+      return t('uploadHint.pushOther');
     default:
-      return 'Read the details below, or try again in a moment.';
+      return t('uploadHint.fallback');
   }
 }
 
 export default function App() {
+  const { lang, t, tp } = usePrefs();
+  const viewModesList = viewModes(t);
+  const toolbarGroupList = toolbarGroups(t);
   const [appState, setAppState] = useState<AppState | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [welcomeError, setWelcomeError] = useState<string | null>(null);
@@ -376,12 +392,12 @@ export default function App() {
         return true;
       } catch (error) {
         if (requestId === loadRequestRef.current) {
-          showToast(`Could not open entry: ${friendlyError(error)}`, { tone: 'error' });
+          showToast(t('toast.openFailed', { error: friendlyError(error) }), { tone: 'error' });
         }
         return false;
       }
     },
-    [showToast, updatePostsFromPost]
+    [showToast, t, updatePostsFromPost]
   );
 
   const initializeFromState = useCallback(
@@ -478,18 +494,18 @@ export default function App() {
       if (slug === latestRef.current.slug) return;
       const ok = await saveNowRef.current();
       if (!ok) {
-        showToast('The current entry has not been saved yet. Fix the save problem first.', { tone: 'error' });
+        showToast(t('toast.unsavedFirst'), { tone: 'error' });
         return;
       }
       await loadPostBySlug(slug);
     },
-    [loadPostBySlug, showToast]
+    [loadPostBySlug, showToast, t]
   );
 
   const handleNewToday = useCallback(async () => {
     const ok = await saveNowRef.current();
     if (!ok) {
-      showToast('The current entry has not been saved yet, so a new one cannot be created.', { tone: 'error' });
+      showToast(t('toast.unsavedNew'), { tone: 'error' });
       return;
     }
     try {
@@ -500,22 +516,22 @@ export default function App() {
       }
       updatePostsFromPost(result.post);
       await loadPostBySlug(result.post.slug);
-      if (result.created) showToast('Today’s entry created');
+      if (result.created) showToast(t('toast.todayCreated'));
       window.requestAnimationFrame(() => {
         const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
         if (titleInput && !result.post.title) titleInput.focus();
         else editorRef.current?.focus();
       });
     } catch (error) {
-      showToast(`Could not create entry: ${friendlyError(error)}`, { tone: 'error' });
+      showToast(t('toast.createFailed', { error: friendlyError(error) }), { tone: 'error' });
     }
-  }, [loadPostBySlug, showToast, updatePostsFromPost]);
+  }, [loadPostBySlug, showToast, t, updatePostsFromPost]);
 
   const handleManualSave = useCallback(async () => {
     const ok = await saveNowRef.current();
-    if (ok) showToast('Saved');
-    else showToast('Save failed. Check that the journal folder is writable.', { tone: 'error' });
-  }, [showToast]);
+    if (ok) showToast(t('toast.saved'));
+    else showToast(t('toast.saveFailed'), { tone: 'error' });
+  }, [showToast, t]);
 
   const changeView = useCallback((mode: ViewMode) => {
     setViewMode(mode);
@@ -541,10 +557,10 @@ export default function App() {
         if (!code) return;
         const text = code.textContent || '';
         const markCopied = () => {
-          copyButton.textContent = 'Copied';
+          copyButton.textContent = t('code.copied');
           copyButton.classList.add('is-copied');
           window.setTimeout(() => {
-            copyButton.textContent = 'Copy';
+            copyButton.textContent = t('code.copy');
             copyButton.classList.remove('is-copied');
           }, 1600);
         };
@@ -567,7 +583,7 @@ export default function App() {
       event.preventDefault();
       if (/^https?:\/\//i.test(href)) void window.daily.openExternal(href);
     },
-    []
+    [t]
   );
 
   const handleImageFile = useCallback(
@@ -580,11 +596,11 @@ export default function App() {
         });
         return result.path;
       } catch (error) {
-        showToast(`Could not save image: ${friendlyError(error)}`, { tone: 'error' });
+        showToast(t('toast.imageSaveFailed', { error: friendlyError(error) }), { tone: 'error' });
         return null;
       }
     },
-    [showToast]
+    [showToast, t]
   );
 
   const handlePickImages = useCallback(async () => {
@@ -592,14 +608,14 @@ export default function App() {
       const paths = await window.daily.pickImages();
       if (paths.length) editorRef.current?.insertImages(paths);
     } catch (error) {
-      showToast(`Could not insert image: ${friendlyError(error)}`, { tone: 'error' });
+      showToast(t('toast.imageInsertFailed', { error: friendlyError(error) }), { tone: 'error' });
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleOpenLocal = useCallback(async () => {
     const ok = await saveNowRef.current();
     if (!ok) {
-      showToast('Save failed, so the local preview could not be opened.', { tone: 'error' });
+      showToast(t('toast.previewSaveFailed'), { tone: 'error' });
       return;
     }
     try {
@@ -607,16 +623,16 @@ export default function App() {
     } catch (error) {
       showToast(friendlyError(error), { tone: 'error' });
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleOpenOnline = useCallback(async () => {
     try {
       const result = await window.daily.openOnline();
-      if (!result.ok) showToast('There is no live site yet. Connect a GitHub repository and publish first.');
+      if (!result.ok) showToast(t('toast.noLiveSite'));
     } catch (error) {
       showToast(friendlyError(error), { tone: 'error' });
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const applyUploadResult = useCallback(
     (result: UploadResult) => {
@@ -626,18 +642,18 @@ export default function App() {
       }
       if (result.ok) {
         if (result.code === 'clean') {
-          showToast('Nothing new to publish');
+          showToast(t('toast.nothingToPublish'));
           return;
         }
         setUploadDone(true);
         window.setTimeout(() => setUploadDone(false), 2600);
         const pagesUrl = result.git?.pagesUrl;
         showToast(
-          'Published to GitHub — Pages is updating',
+          t('toast.published'),
           pagesUrl
             ? {
                 tone: 'success',
-                actionLabel: 'Open live site',
+                actionLabel: t('toast.openLiveSite'),
                 onAction: () => {
                   void window.daily.openOnline();
                 },
@@ -647,16 +663,12 @@ export default function App() {
         return;
       }
       if (result.code === 'no-remote' || result.code === 'no-identity') {
-        openSettings(
-          result.code === 'no-remote'
-            ? 'Add your GitHub repository URL first, then you can publish in one click.'
-            : 'Add the commit name and email, then you can publish.'
-        );
+        openSettings(result.code === 'no-remote' ? t('toast.noticeNoRemote') : t('toast.noticeNoIdentity'));
         return;
       }
       setUploadError(result);
     },
-    [openSettings, showToast]
+    [openSettings, showToast, t]
   );
 
   const handleUpload = useCallback(
@@ -665,7 +677,7 @@ export default function App() {
       setUploadError(null);
       const saved = await saveNowRef.current();
       if (!saved) {
-        showToast('Save failed. Publishing cancelled.', { tone: 'error' });
+        showToast(t('toast.publishCancelled'), { tone: 'error' });
         return;
       }
       uploadInFlightRef.current = true;
@@ -674,11 +686,7 @@ export default function App() {
         const git: GitState = await window.daily.gitStatus();
         setAppState((prev) => (prev ? { ...prev, git } : prev));
         if (!git.remoteUrl || !git.hasIdentity) {
-          openSettings(
-            !git.remoteUrl
-              ? 'Add your GitHub repository URL first, then you can publish in one click.'
-              : 'Add the commit name and email, then you can publish.'
-          );
+          openSettings(!git.remoteUrl ? t('toast.noticeNoRemote') : t('toast.noticeNoIdentity'));
           return;
         }
         const result = await window.daily.upload(options);
@@ -687,7 +695,7 @@ export default function App() {
         setUploadError({
           ok: false,
           code: 'error',
-          message: 'Something went wrong while publishing.',
+          message: t('toast.publishError'),
           details: friendlyError(error),
         });
       } finally {
@@ -695,7 +703,7 @@ export default function App() {
         setUploading(false);
       }
     },
-    [applyUploadResult, openSettings, showToast]
+    [applyUploadResult, openSettings, showToast, t]
   );
 
   const confirmDelete = useCallback(async () => {
@@ -729,13 +737,13 @@ export default function App() {
         clearActive();
       }
       setDeleteOpen(false);
-      showToast('Moved to Trash. You can restore it from the Trash.');
+      showToast(t('toast.movedToTrash'));
     } catch (error) {
-      showToast(`Could not delete: ${friendlyError(error)}`, { tone: 'error' });
+      showToast(t('toast.deleteFailed', { error: friendlyError(error) }), { tone: 'error' });
     } finally {
       setDeleting(false);
     }
-  }, [clearActive, deleting, loadPostBySlug, showToast]);
+  }, [clearActive, deleting, loadPostBySlug, showToast, t]);
 
   const handleGitUpdated = useCallback((git: GitState) => {
     setAppState((prev) => (prev ? { ...prev, git } : prev));
@@ -849,15 +857,15 @@ export default function App() {
   }, []);
 
   const stats = useMemo(() => textStats(body), [body]);
-  const previewHtml = useMemo(() => renderPreviewMarkdown(body), [body]);
+  const previewHtml = useMemo(() => renderPreviewMarkdown(body, lang), [body, lang]);
 
   useEffect(() => {
     if (meta) {
-      document.title = `${displayTitle(meta)}${dirty ? ' •' : ''} — Daybook`;
+      document.title = `${displayTitle(meta, lang)}${dirty ? ' •' : ''} — Daybook`;
     } else {
       document.title = 'Daybook';
     }
-  }, [meta, dirty]);
+  }, [meta, dirty, lang]);
 
   /* ---------- Early screens ---------- */
 
@@ -866,10 +874,10 @@ export default function App() {
       <div className="boot-screen">
         <div className="boot-card">
           <p className="boot-wordmark">Daybook</p>
-          <h1>Couldn’t open your daybook.</h1>
+          <h1>{t('app.bootErrorTitle')}</h1>
           <p>{bootError}</p>
           <button type="button" className="btn-primary" onClick={() => window.location.reload()}>
-            Reload
+            {t('app.reload')}
           </button>
         </div>
       </div>
@@ -881,7 +889,7 @@ export default function App() {
       <div className="boot-screen">
         <div className="boot-loading">
           <span className="boot-wordmark">Daybook</span>
-          <span className="boot-status">Opening your daybook…</span>
+          <span className="boot-status">{t('app.opening')}</span>
         </div>
       </div>
     );
@@ -892,12 +900,9 @@ export default function App() {
       <div className="welcome-screen">
         <div className="welcome-inner">
           <p className="boot-wordmark welcome-wordmark">Daybook</p>
-          <p className="welcome-kicker">A local-first Markdown daybook</p>
-          <h1>Point Daybook at your journal folder.</h1>
-          <p className="welcome-desc">
-            Daybook reads and writes plain Markdown files on your Mac. Choose the root of your journal repository — the
-            folder that contains <code>content</code> — to start writing, previewing, and publishing.
-          </p>
+          <p className="welcome-kicker">{t('welcome.kicker')}</p>
+          <h1>{t('welcome.title')}</h1>
+          <p className="welcome-desc">{t('welcome.desc')}</p>
           <pre className="welcome-code">
             <code>git clone https://github.com/&lt;your-username&gt;/daybook.git ~/Documents/daily</code>
           </pre>
@@ -914,28 +919,28 @@ export default function App() {
             disabled={welcomeBusy}
           >
             {welcomeBusy ? <LoaderCircle size={16} className="spin" /> : <PenLine size={16} />}
-            Choose journal folder…
+            {t('welcome.cta')}
           </button>
-          <p className="welcome-note">If the repository lives at ~/Documents/daily, Daybook opens it automatically next time.</p>
+          <p className="welcome-note">{t('welcome.note')}</p>
         </div>
       </div>
     );
   }
 
   const hasDoc = Boolean(activeSlug && meta);
-  const parts = meta ? dateParts(meta.date) : null;
-  const today = dateParts(todayString());
+  const parts = meta ? dateParts(meta.date, lang) : null;
+  const today = dateParts(todayString(), lang);
   const todayExists = appState.posts.some((post) => post.slug === todayString());
   const saveLabel =
     saveStatus === 'error'
-      ? 'Save failed · Retry'
+      ? t('topbar.saveFailed')
       : saveStatus === 'saving'
-        ? 'Saving…'
+        ? t('topbar.saving')
         : dirty
-          ? 'Editing…'
+          ? t('topbar.editing')
           : savedAt
-            ? `Saved ${formatSavedTime(savedAt)}`
-            : 'Saved';
+            ? t('topbar.savedAt', { time: formatSavedTime(savedAt) })
+            : t('topbar.saved');
 
   return (
     <div className="app-shell">
@@ -959,14 +964,14 @@ export default function App() {
                 <span className="topbar-date">
                   <CalendarDays size={15} />
                   <span>
-                    {parts.weekday} · {formatDate(meta.date)}
+                    {parts.weekday} · {formatDate(meta.date, lang)}
                   </span>
                 </span>
                 <button
                   type="button"
                   className={`save-state is-${saveStatus}${dirty ? ' is-dirty' : ''}`}
                   onClick={() => void handleManualSave()}
-                  title={saveError || 'Click to save now (⌘S)'}
+                  title={saveError || t('topbar.saveNow')}
                 >
                   {saveStatus === 'saving' ? (
                     <LoaderCircle size={13} className="spin" />
@@ -980,8 +985,8 @@ export default function App() {
               </div>
 
               <div className="topbar-right">
-                <div className="view-switch" role="group" aria-label="View mode">
-                  {VIEW_MODES.map((mode) => (
+                <div className="view-switch" role="group" aria-label={t('view.groupLabel')}>
+                  {viewModesList.map((mode) => (
                     <button
                       key={mode.id}
                       type="button"
@@ -1001,8 +1006,8 @@ export default function App() {
                     type="button"
                     className="topbar-ghost icon-only"
                     onClick={() => void handleOpenOnline()}
-                    title={`Open live site: ${appState.git.pagesUrl}`}
-                    aria-label="Open live site"
+                    title={t('topbar.openLiveWithUrl', { url: appState.git.pagesUrl })}
+                    aria-label={t('topbar.openLive')}
                   >
                     <Globe size={16} />
                   </button>
@@ -1011,17 +1016,17 @@ export default function App() {
                   type="button"
                   className="topbar-ghost"
                   onClick={() => void handleOpenLocal()}
-                  title="Open the local site in your browser (⌘⇧P)"
+                  title={t('topbar.localPreviewTitle')}
                 >
                   <MonitorPlay size={16} />
-                  <span>Local preview</span>
+                  <span>{t('topbar.localPreview')}</span>
                 </button>
                 <button
                   type="button"
                   className={`upload-btn${uploading ? ' is-busy' : ''}${uploadDone ? ' is-done' : ''}`}
                   onClick={() => void handleUpload()}
                   disabled={uploading}
-                  title="Commit and push to GitHub (⌘⇧U)"
+                  title={t('topbar.publishTitle')}
                 >
                   {uploading ? (
                     <LoaderCircle size={16} className="spin" />
@@ -1030,51 +1035,53 @@ export default function App() {
                   ) : (
                     <CloudUpload size={16} />
                   )}
-                  <span>{uploading ? 'Publishing…' : uploadDone ? 'Published' : 'Publish'}</span>
+                  <span>
+                    {uploading ? t('topbar.publishing') : uploadDone ? t('topbar.published') : t('topbar.publish')}
+                  </span>
                 </button>
               </div>
             </header>
 
-            <section className="doc-head" aria-label="Entry details">
+            <section className="doc-head" aria-label={t('topbar.entryDetails')}>
               <input
                 id="doc-title-input"
                 className="doc-title-input"
                 value={meta.title}
                 onChange={(event) => updateMeta({ title: event.target.value })}
-                placeholder="Title…"
+                placeholder={t('doc.titlePlaceholder')}
                 spellCheck={false}
-                aria-label="Entry title"
+                aria-label={t('doc.titleAria')}
               />
               <div className="doc-meta-row">
                 <div className="doc-meta-fields">
-                  <label className="meta-field meta-weather" title="Weather">
+                  <label className="meta-field meta-weather" title={t('doc.weather')}>
                     <CloudSun size={15} />
                     <input
                       type="text"
                       value={meta.weather}
                       onChange={(event) => updateMeta({ weather: event.target.value })}
-                      placeholder="Weather"
-                      aria-label="Weather"
+                      placeholder={t('doc.weather')}
+                      aria-label={t('doc.weather')}
                     />
                   </label>
-                  <label className="meta-field meta-mood" title="Mood">
+                  <label className="meta-field meta-mood" title={t('doc.mood')}>
                     <Smile size={15} />
                     <input
                       type="text"
                       value={meta.mood}
                       onChange={(event) => updateMeta({ mood: event.target.value })}
-                      placeholder="Mood"
-                      aria-label="Mood"
+                      placeholder={t('doc.mood')}
+                      aria-label={t('doc.mood')}
                     />
                   </label>
-                  <label className="meta-field meta-location" title="Place">
+                  <label className="meta-field meta-location" title={t('doc.place')}>
                     <MapPin size={15} />
                     <input
                       type="text"
                       value={meta.location}
                       onChange={(event) => updateMeta({ location: event.target.value })}
-                      placeholder="Place"
-                      aria-label="Place"
+                      placeholder={t('doc.place')}
+                      aria-label={t('doc.place')}
                     />
                   </label>
                   <span className="meta-divider" aria-hidden="true" />
@@ -1085,24 +1092,21 @@ export default function App() {
                     type="button"
                     className={`draft-toggle${meta.draft ? ' is-draft' : ''}`}
                     onClick={() => updateMeta({ draft: !meta.draft })}
-                    title={
-                      meta.draft
-                        ? 'Draft — not published to the public site. Click to make it public.'
-                        : 'Public — appears on the site when published. Click to save as a draft.'
-                    }
+                    title={meta.draft ? t('doc.draftTitle') : t('doc.publicTitle')}
                     aria-pressed={meta.draft}
                   >
                     {meta.draft ? <EyeOff size={14} /> : <Globe size={14} />}
-                    <span>{meta.draft ? 'Draft' : 'Public'}</span>
+                    <span>{meta.draft ? t('doc.draft') : t('doc.public')}</span>
                   </button>
                   <button
                     type="button"
-                    className="icon-btn doc-delete-btn"
+                    className="doc-delete-btn"
                     onClick={() => setDeleteOpen(true)}
-                    title="Move to Trash"
-                    aria-label="Delete entry"
+                    title={t('doc.deleteTitle')}
+                    aria-label={t('doc.deleteAria')}
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={14} />
+                    <span>{t('doc.delete')}</span>
                   </button>
                 </div>
               </div>
@@ -1110,10 +1114,10 @@ export default function App() {
 
             <div className={`editor-grid mode-${viewMode}`}>
               {viewMode !== 'preview' ? (
-                <section className="pane pane-editor" aria-label="Markdown editor">
+                <section className="pane pane-editor" aria-label={t('editor.paneAria')}>
                   <div className="pane-bar">
-                    <div className="format-toolbar" role="toolbar" aria-label="Formatting">
-                      {TOOLBAR_GROUPS.map((group, groupIndex) => (
+                    <div className="format-toolbar" role="toolbar" aria-label={t('toolbar.groupLabel')}>
+                      {toolbarGroupList.map((group, groupIndex) => (
                         <div className="toolbar-group" key={groupIndex}>
                           {group.map((item) => (
                             <button
@@ -1132,8 +1136,8 @@ export default function App() {
                               type="button"
                               className="toolbar-btn"
                               onClick={() => void handlePickImages()}
-                              title="Insert image"
-                              aria-label="Insert image"
+                              title={t('toolbar.image')}
+                              aria-label={t('toolbar.image')}
                             >
                               <ImagePlus size={16} />
                             </button>
@@ -1141,31 +1145,32 @@ export default function App() {
                         </div>
                       ))}
                     </div>
-                    <span className="pane-label">Markdown</span>
+                    <span className="pane-label">{t('editor.label')}</span>
                   </div>
                   <div className="editor-area">
                     <MarkdownEditor
                       key={`${activeSlug}:${editorNonce}`}
                       ref={editorRef}
                       initialDoc={body}
+                      lang={lang}
                       onChange={handleBodyChange}
                       onImageFile={handleImageFile}
                     />
                   </div>
                   <div className="pane-foot">
-                    <span>{stats.wordCount} words</span>
-                    <span>{stats.readingTime} min</span>
-                    <span className="pane-foot-hint">Paste or drop an image to insert it</span>
+                    <span>{tp('counts.words', stats.wordCount)}</span>
+                    <span>{tp('counts.minShort', stats.readingTime)}</span>
+                    <span className="pane-foot-hint">{t('editor.hint')}</span>
                   </div>
                 </section>
               ) : null}
 
               {viewMode !== 'write' ? (
-                <section className="pane pane-preview" aria-label="Live preview">
+                <section className="pane pane-preview" aria-label={t('previewPane.aria')}>
                   <div className="pane-bar">
-                    <span className="pane-label">Preview</span>
+                    <span className="pane-label">{t('previewPane.label')}</span>
                     <span className="pane-preview-note">
-                      {meta.draft ? 'Drafts stay off the public site' : 'Same typography as the website'}
+                      {meta.draft ? t('previewPane.noteDraft') : t('previewPane.notePublic')}
                     </span>
                   </div>
                   <div className="preview-scroll" ref={previewScrollRef}>
@@ -1173,26 +1178,26 @@ export default function App() {
                       {meta.draft ? (
                         <div className="pv-draft">
                           <EyeOff size={13} />
-                          Draft · Not shown on the public site
+                          {t('previewPane.draftBanner')}
                         </div>
                       ) : null}
                       <header className="pv-head">
                         <div className="pv-stamp">
                           <span className="pv-stamp-day">{parts.dayPadded}</span>
                           <span className="pv-stamp-meta">
-                            {parts.monthShort} {parts.year}
+                            {formatMonthYearShort(meta.date, lang)}
                             <br />
                             {parts.weekday}
                           </span>
                         </div>
-                        <h1 className="pv-title">{displayTitle(meta)}</h1>
+                        <h1 className="pv-title">{displayTitle(meta, lang)}</h1>
                         <div className="pv-meta">
-                          <span>{formatDate(meta.date)}</span>
+                          <span>{formatDate(meta.date, lang)}</span>
                           {meta.weather ? <span>{meta.weather}</span> : null}
                           {meta.mood ? <span>{meta.mood}</span> : null}
                           {meta.location ? <span>{meta.location}</span> : null}
-                          <span>{stats.readingTime} min read</span>
-                          <span>{stats.wordCount} words</span>
+                          <span>{tp('counts.minRead', stats.readingTime)}</span>
+                          <span>{tp('counts.words', stats.wordCount)}</span>
                         </div>
                         {meta.tags.length ? (
                           <div className="pv-tags">
@@ -1218,7 +1223,7 @@ export default function App() {
                           dangerouslySetInnerHTML={{ __html: previewHtml }}
                         />
                       ) : (
-                        <div className="pv-empty">Write the first line on the left, and the rendered page appears here.</div>
+                        <div className="pv-empty">{t('previewPane.empty')}</div>
                       )}
                     </article>
                   </div>
@@ -1233,30 +1238,28 @@ export default function App() {
                 <div className="empty-day">{today.dayPadded}</div>
                 <div className="empty-date-foot">
                   <span>{today.weekday}</span>
-                  <span>
-                    {today.monthShort} {today.year}
-                  </span>
+                  <span>{formatMonthYearShort(todayString(), lang)}</span>
                 </div>
               </div>
             ) : null}
             <div className="empty-copy">
               <p className="hero-kicker">
-                {today?.weekday}, {formatDate(todayString())} · Day {dayOfYear(todayString())} of{' '}
-                {daysInYear(today?.year || new Date().getFullYear())}
+                {t('empty.kicker', {
+                  weekday: today?.weekday || '',
+                  date: formatDate(todayString(), lang),
+                  day: dayOfYear(todayString()),
+                  total: daysInYear(today?.year || new Date().getFullYear()),
+                })}
               </p>
-              <h1>What’s worth remembering today?</h1>
-              <p>
-                {appState.posts.length === 0
-                  ? 'No entries yet. Write the first one — it saves automatically as a Markdown file under content/posts.'
-                  : 'Pick an entry on the left to keep writing, or open today’s.'}
-              </p>
+              <h1>{t('empty.title')}</h1>
+              <p>{appState.posts.length === 0 ? t('empty.descNoPosts') : t('empty.descPick')}</p>
               <button
                 type="button"
                 className="new-entry-btn empty-cta"
                 onClick={() => void handleNewToday()}
               >
                 <PenLine size={16} />
-                <span>{todayExists ? "Open today's entry" : "Write today's entry"}</span>
+                <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
               </button>
             </div>
           </div>
@@ -1285,13 +1288,12 @@ export default function App() {
         onClose={() => {
           if (!deleting) setDeleteOpen(false);
         }}
-        title="Move to Trash?"
+        title={t('deleteModal.title')}
         size="sm"
         closable={!deleting}
       >
         <p className="confirm-text">
-          “{meta ? displayTitle(meta) : ''}” will be removed from your entry list. The Markdown file is moved to the
-          system Trash and can still be restored from there.
+          {t('deleteModal.text', { title: meta ? displayTitle(meta, lang) : '' })}
         </p>
         <div className="modal-actions">
           <button
@@ -1300,7 +1302,7 @@ export default function App() {
             onClick={() => setDeleteOpen(false)}
             disabled={deleting}
           >
-            Cancel
+            {t('deleteModal.cancel')}
           </button>
           <button
             type="button"
@@ -1309,7 +1311,7 @@ export default function App() {
             disabled={deleting}
           >
             {deleting ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
-            Move to Trash
+            {t('deleteModal.confirm')}
           </button>
         </div>
       </Modal>
@@ -1317,20 +1319,20 @@ export default function App() {
       <Modal
         open={Boolean(uploadError)}
         onClose={() => setUploadError(null)}
-        title="Publishing didn’t finish"
+        title={t('uploadModal.title')}
         subtitle={uploadError?.message}
         size="md"
       >
         <div className="upload-error-hint">
           <CircleAlert size={17} />
-          <span>{uploadErrorHint(uploadError)}</span>
+          <span>{uploadErrorHint(uploadError, t)}</span>
         </div>
         {uploadError?.details ? (
           <pre className="error-details">{uploadError.details}</pre>
         ) : null}
         <div className="modal-actions">
           <button type="button" className="btn-ghost" onClick={() => setUploadError(null)}>
-            Close
+            {t('uploadModal.close')}
           </button>
           {uploadError?.code === 'non-fast-forward' ? (
             <button
@@ -1341,7 +1343,7 @@ export default function App() {
                 void handleUpload({ pullRebase: true });
               }}
             >
-              Pull and publish again
+              {t('uploadModal.pullAgain')}
             </button>
           ) : (
             <button
@@ -1352,7 +1354,7 @@ export default function App() {
                 void handleUpload();
               }}
             >
-              Try again
+              {t('uploadModal.retry')}
             </button>
           )}
         </div>

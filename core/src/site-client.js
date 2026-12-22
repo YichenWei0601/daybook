@@ -3,49 +3,402 @@
 
   var root = document.documentElement;
   var body = document.body;
+  var THEME_KEY = 'daily-theme';
+  var LANG_KEY = 'daily-lang';
+  var STRINGS = typeof SITE_STRINGS !== 'undefined' ? SITE_STRINGS : { en: {}, zh: {} };
+  var THEME_COLORS = { light: '#fbfbf9', dark: '#0e0e0d' };
+  var currentLang = root.dataset.lang === 'zh' ? 'zh' : 'en';
 
-  /* ---------- Theme ---------- */
-  function applyTheme(theme) {
-    root.dataset.theme = theme === 'dark' ? 'dark' : 'light';
-    try {
-      localStorage.setItem('daily-theme', root.dataset.theme);
-    } catch (error) {
-      /* ignore */
+  /* ---------- Translation helpers ---------- */
+
+  function lookup(dict, key) {
+    var parts = String(key).split('.');
+    var value = dict;
+    for (var i = 0; i < parts.length; i += 1) {
+      if (value && typeof value === 'object') value = value[parts[i]];
+      else return undefined;
     }
-    var toggles = document.querySelectorAll('[data-theme-toggle]');
-    toggles.forEach(function (button) {
-      var isDark = root.dataset.theme === 'dark';
-      button.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-      button.setAttribute('title', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-      button.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    return value;
+  }
+
+  function interpolate(template, vars) {
+    return String(template).replace(/\{(\w+)\}/g, function (match, name) {
+      return vars && vars[name] !== undefined && vars[name] !== null ? String(vars[name]) : match;
     });
   }
 
-  document.querySelectorAll('[data-theme-toggle]').forEach(function (button) {
-    button.addEventListener('click', function () {
-      applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
-    });
-  });
-  applyTheme(root.dataset.theme || 'light');
+  function translate(lang, key, vars) {
+    var dict = STRINGS[lang] || STRINGS.en || {};
+    var value = lookup(dict, key);
+    if (value === undefined && lang !== 'en') value = lookup(STRINGS.en || {}, key);
+    if (typeof value === 'string') return interpolate(value, vars);
+    if (value && typeof value === 'object') {
+      var form = value.other !== undefined ? value.other : value.one;
+      if (typeof form === 'string') return interpolate(form, vars);
+    }
+    return String(key);
+  }
 
-  /* ---------- Mobile navigation ---------- */
+  function translatePlural(lang, key, count, vars) {
+    var dict = STRINGS[lang] || STRINGS.en || {};
+    var value = lookup(dict, key);
+    if (value === undefined && lang !== 'en') value = lookup(STRINGS.en || {}, key);
+    var merged = { count: count };
+    if (vars) {
+      for (var name in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, name)) merged[name] = vars[name];
+      }
+    }
+    if (value && typeof value === 'object') {
+      var form =
+        Number(count) === 1
+          ? value.one !== undefined
+            ? value.one
+            : value.other
+          : value.other !== undefined
+            ? value.other
+            : value.one;
+      if (typeof form === 'string') return interpolate(form, merged);
+    }
+    if (typeof value === 'string') return interpolate(value, merged);
+    return String(key);
+  }
+
+  function t(key, vars) {
+    return translate(currentLang, key, vars);
+  }
+
+  /* ---------- Dates ---------- */
+
+  var MONTHS_EN = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  var MONTHS_SHORT_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var WEEKDAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var WEEKDAYS_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+  function dateInfo(value) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+    if (!match) return null;
+    var year = Number(match[1]);
+    var month = Number(match[2]);
+    var day = Number(match[3]);
+    var date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+    return { year: year, month: month, day: day, weekdayIndex: date.getDay() };
+  }
+
+  function formatDate(value, format, lang) {
+    var p = dateInfo(value);
+    if (!p) return String(value || '');
+    if (lang === 'zh') {
+      switch (format) {
+        case 'weekdayDate':
+          return p.year + '年' + p.month + '月' + p.day + '日 ' + WEEKDAYS_ZH[p.weekdayIndex];
+        case 'monthDay':
+          return p.month + '月' + p.day + '日';
+        case 'monthYear':
+        case 'monthYearShort':
+          return p.year + '年' + p.month + '月';
+        default:
+          return p.year + '年' + p.month + '月' + p.day + '日';
+      }
+    }
+    switch (format) {
+      case 'weekdayDate':
+        return WEEKDAYS_EN[p.weekdayIndex] + ', ' + MONTHS_EN[p.month - 1] + ' ' + p.day + ', ' + p.year;
+      case 'monthDay':
+        return MONTHS_SHORT_EN[p.month - 1] + ' ' + p.day;
+      case 'monthYear':
+        return MONTHS_EN[p.month - 1] + ' ' + p.year;
+      case 'monthYearShort':
+        return MONTHS_SHORT_EN[p.month - 1] + ' ' + p.year;
+      default:
+        return MONTHS_SHORT_EN[p.month - 1] + ' ' + p.day + ', ' + p.year;
+    }
+  }
+
+  /* ---------- Applying translations ---------- */
+
+  function readVars(el) {
+    var raw = el.getAttribute('data-i18n-vars');
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function prepareVars(el, lang) {
+    var vars = readVars(el);
+    if (!vars) return null;
+    var dateFormat = el.getAttribute('data-date-format');
+    if (dateFormat) {
+      Object.keys(vars).forEach(function (key) {
+        if (typeof vars[key] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(vars[key])) {
+          vars[key] = formatDate(vars[key], dateFormat, lang);
+        }
+      });
+    }
+    return vars;
+  }
+
+  function applyI18nElement(el, lang) {
+    if (el.classList && el.classList.contains('is-copied')) return;
+    var vars = prepareVars(el, lang);
+    var text;
+    if (el.hasAttribute('data-i18n-plural')) {
+      var count = Number(el.getAttribute('data-i18n-count')) || 0;
+      text = translatePlural(lang, el.getAttribute('data-i18n-plural'), count, vars);
+    } else if (el.hasAttribute('data-i18n-date')) {
+      var dateValue = el.getAttribute('datetime') || el.getAttribute('data-date') || el.textContent || '';
+      text = formatDate(dateValue, el.getAttribute('data-i18n-date'), lang);
+    } else if (el.hasAttribute('data-i18n')) {
+      text = translate(lang, el.getAttribute('data-i18n'), vars);
+    } else {
+      return;
+    }
+    var attrList = el.getAttribute('data-i18n-attr');
+    if (attrList) {
+      attrList.split(/\s+/).forEach(function (name) {
+        if (name) el.setAttribute(name, text);
+      });
+    } else {
+      el.textContent = text;
+    }
+  }
+
+  function applyTranslations(lang) {
+    var nodes = document.querySelectorAll('[data-i18n], [data-i18n-plural], [data-i18n-date]');
+    for (var i = 0; i < nodes.length; i += 1) applyI18nElement(nodes[i], lang);
+  }
+
+  function normalizeLang(value) {
+    return value === 'zh' ? 'zh' : 'en';
+  }
+
+  /* ---------- Elements shared by several features ---------- */
+
   var nav = document.getElementById('site-nav');
   var menuButton = document.querySelector('[data-menu-toggle]');
+  var dialog = document.getElementById('search-dialog');
+  var input = document.getElementById('search-input');
+  var resultsBox = document.getElementById('search-results');
+  var indexUrl = body.dataset.searchIndex || '/search.json';
+  var indexData = null;
+  var indexPromise = null;
+  var selectedIndex = -1;
+  var currentResults = [];
+
+  function renderResults(query) {
+    if (!resultsBox) return;
+    resultsBox.textContent = '';
+    selectedIndex = -1;
+    var tokens = tokenize(query);
+    if (!indexData) {
+      var loading = document.createElement('p');
+      loading.className = 'search-empty';
+      loading.textContent = t('search.loading');
+      resultsBox.appendChild(loading);
+      return;
+    }
+    if (!tokens.length) {
+      var hint = document.createElement('p');
+      hint.className = 'search-hint';
+      hint.textContent = t('search.hint');
+      resultsBox.appendChild(hint);
+      return;
+    }
+    currentResults = searchItems(query);
+    if (!currentResults.length) {
+      var empty = document.createElement('p');
+      empty.className = 'search-empty';
+      empty.textContent = t('search.empty', { query: query.trim() });
+      resultsBox.appendChild(empty);
+      return;
+    }
+    currentResults.forEach(function (item) {
+      var link = document.createElement('a');
+      link.className = 'search-result';
+      link.href = item.url;
+      link.setAttribute('role', 'option');
+      link.setAttribute('aria-selected', 'false');
+
+      var top = document.createElement('span');
+      top.className = 'search-result-top';
+      var title = document.createElement('span');
+      title.className = 'search-result-title';
+      highlightInto(title, item.title || t('search.untitled'), tokens);
+      var date = document.createElement('span');
+      date.className = 'search-result-date';
+      date.textContent = formatDate(item.date || '', 'monthDayYear', currentLang);
+      top.appendChild(title);
+      top.appendChild(date);
+
+      var excerpt = document.createElement('span');
+      excerpt.className = 'search-result-excerpt';
+      highlightInto(excerpt, makeSnippet(item, tokens), tokens);
+
+      link.appendChild(top);
+      link.appendChild(excerpt);
+      resultsBox.appendChild(link);
+    });
+  }
+
+  function applyLanguage(lang, persist) {
+    var next = normalizeLang(lang);
+    currentLang = next;
+    root.lang = next;
+    root.dataset.lang = next;
+    if (persist) {
+      try {
+        localStorage.setItem(LANG_KEY, next);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    applyTranslations(next);
+    document.querySelectorAll('[data-lang-choice]').forEach(function (button) {
+      button.setAttribute('aria-checked', button.getAttribute('data-lang-choice') === next ? 'true' : 'false');
+    });
+    if (nav && menuButton) {
+      updateMenuLabel(nav.classList.contains('is-open'));
+    }
+    if (resultsBox && input && indexData) renderResults(input.value);
+  }
+
+  function updateMenuLabel(open) {
+    if (!menuButton) return;
+    menuButton.setAttribute('data-i18n', open ? 'nav.menuClose' : 'nav.menuOpen');
+    menuButton.setAttribute('aria-label', t(open ? 'nav.menuClose' : 'nav.menuOpen'));
+  }
+
+  function setMenuOpen(open) {
+    if (!nav || !menuButton) return;
+    nav.classList.toggle('is-open', open);
+    menuButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+    updateMenuLabel(open);
+  }
+
+  /* ---------- Theme (light / dark / system) ---------- */
+
+  var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function normalizeTheme(value) {
+    return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+  }
+
+  function currentThemeChoice() {
+    return normalizeTheme(root.dataset.themeChoice);
+  }
+
+  function effectiveTheme(choice) {
+    if (choice === 'system') return media && media.matches ? 'dark' : 'light';
+    return choice;
+  }
+
+  function applyTheme(choice, persist) {
+    var next = normalizeTheme(choice);
+    var effective = effectiveTheme(next);
+    root.dataset.themeChoice = next;
+    root.dataset.theme = effective;
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_COLORS[effective] || THEME_COLORS.light);
+    document.querySelectorAll('[data-theme-choice]').forEach(function (button) {
+      button.setAttribute('aria-checked', button.getAttribute('data-theme-choice') === next ? 'true' : 'false');
+    });
+  }
+
+  if (media) {
+    var onSchemeChange = function () {
+      if (currentThemeChoice() === 'system') applyTheme('system', false);
+    };
+    if (typeof media.addEventListener === 'function') media.addEventListener('change', onSchemeChange);
+    else if (typeof media.addListener === 'function') media.addListener(onSchemeChange);
+  }
+
+  /* ---------- Preferences panel (theme + language) ---------- */
+
+  var prefMenu = document.querySelector('[data-pref-menu]');
+  var prefToggle = document.querySelector('[data-pref-toggle]');
+  var prefPanel = document.querySelector('[data-pref-panel]');
+
+  function setPrefOpen(open) {
+    if (!prefMenu || !prefToggle || !prefPanel) return;
+    prefPanel.hidden = !open;
+    prefToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    prefMenu.classList.toggle('is-open', open);
+  }
+
+  if (prefMenu && prefToggle && prefPanel) {
+    prefToggle.addEventListener('click', function (event) {
+      event.stopPropagation();
+      var open = prefPanel.hidden;
+      setPrefOpen(open);
+      if (open) setMenuOpen(false);
+    });
+    prefPanel.addEventListener('click', function (event) {
+      event.stopPropagation();
+    });
+    document.addEventListener('click', function () {
+      setPrefOpen(false);
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !prefPanel.hidden) {
+        setPrefOpen(false);
+        if (prefToggle) prefToggle.focus();
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-theme-choice]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      applyTheme(button.getAttribute('data-theme-choice'), true);
+    });
+  });
+
+  document.querySelectorAll('[data-lang-choice]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      applyLanguage(button.getAttribute('data-lang-choice'), true);
+    });
+  });
+
+  /* ---------- Mobile navigation ---------- */
+
   if (nav && menuButton) {
     menuButton.addEventListener('click', function (event) {
       event.stopPropagation();
-      var open = nav.classList.toggle('is-open');
-      menuButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+      setMenuOpen(!nav.classList.contains('is-open'));
+      setPrefOpen(false);
     });
     document.addEventListener('click', function (event) {
       if (!nav.classList.contains('is-open')) return;
       if (nav.contains(event.target) || menuButton.contains(event.target)) return;
-      nav.classList.remove('is-open');
-      menuButton.setAttribute('aria-expanded', 'false');
+      setMenuOpen(false);
     });
   }
 
   /* ---------- Copy code ---------- */
+
   document.addEventListener('click', function (event) {
     var button = event.target.closest ? event.target.closest('[data-copy-code]') : null;
     if (!button) return;
@@ -54,11 +407,11 @@
     if (!code) return;
     var text = code.innerText;
     var done = function () {
-      button.textContent = 'Copied';
+      button.textContent = t('code.copied');
       button.classList.add('is-copied');
       window.setTimeout(function () {
-        button.textContent = 'Copy';
         button.classList.remove('is-copied');
+        button.textContent = t('code.copy');
       }, 1600);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -88,6 +441,7 @@
   }
 
   /* ---------- Reading progress ---------- */
+
   var progressBar = document.getElementById('read-progress');
   var article = document.querySelector('.post-body');
   if (progressBar && article) {
@@ -112,6 +466,7 @@
   }
 
   /* ---------- TOC active heading ---------- */
+
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.post-toc a[href^="#"]'));
   if (tocLinks.length) {
     var headings = tocLinks
@@ -146,14 +501,6 @@
   }
 
   /* ---------- Search ---------- */
-  var dialog = document.getElementById('search-dialog');
-  var input = document.getElementById('search-input');
-  var resultsBox = document.getElementById('search-results');
-  var indexUrl = body.dataset.searchIndex || '/search.json';
-  var indexData = null;
-  var indexPromise = null;
-  var selectedIndex = -1;
-  var currentResults = [];
 
   function loadIndex() {
     if (indexData) return Promise.resolve(indexData);
@@ -182,6 +529,8 @@
     } else {
       dialog.setAttribute('open', '');
     }
+    setPrefOpen(false);
+    setMenuOpen(false);
     window.setTimeout(function () {
       if (input) {
         input.focus();
@@ -214,6 +563,7 @@
     });
     dialog.addEventListener('close', function () {
       if (nav) nav.classList.remove('is-open');
+      updateMenuLabel(false);
     });
   }
 
@@ -289,8 +639,8 @@
       var haystack = title + ' ' + tags + ' ' + String(item.content || '').toLowerCase();
       var ok = true;
       var score = 0;
-      for (var t = 0; t < tokens.length; t += 1) {
-        var token = tokens[t];
+      for (var tIndex = 0; tIndex < tokens.length; tIndex += 1) {
+        var token = tokens[tIndex];
         if (haystack.indexOf(token) === -1) {
           ok = false;
           break;
@@ -326,61 +676,6 @@
     });
   }
 
-  function renderResults(query) {
-    if (!resultsBox) return;
-    resultsBox.textContent = '';
-    selectedIndex = -1;
-    var tokens = tokenize(query);
-    if (!indexData) {
-      var loading = document.createElement('p');
-      loading.className = 'search-empty';
-      loading.textContent = 'Loading index…';
-      resultsBox.appendChild(loading);
-      return;
-    }
-    if (!tokens.length) {
-      var hint = document.createElement('p');
-      hint.className = 'search-hint';
-      hint.textContent = 'Type to search titles, tags, and text.';
-      resultsBox.appendChild(hint);
-      return;
-    }
-    currentResults = searchItems(query);
-    if (!currentResults.length) {
-      var empty = document.createElement('p');
-      empty.className = 'search-empty';
-      empty.textContent = 'No entries found for “' + query.trim() + '”.';
-      resultsBox.appendChild(empty);
-      return;
-    }
-    currentResults.forEach(function (item) {
-      var link = document.createElement('a');
-      link.className = 'search-result';
-      link.href = item.url;
-      link.setAttribute('role', 'option');
-      link.setAttribute('aria-selected', 'false');
-
-      var top = document.createElement('span');
-      top.className = 'search-result-top';
-      var title = document.createElement('span');
-      title.className = 'search-result-title';
-      highlightInto(title, item.title || 'Untitled', tokens);
-      var date = document.createElement('span');
-      date.className = 'search-result-date';
-      date.textContent = item.date || '';
-      top.appendChild(title);
-      top.appendChild(date);
-
-      var excerpt = document.createElement('span');
-      excerpt.className = 'search-result-excerpt';
-      highlightInto(excerpt, makeSnippet(item, tokens), tokens);
-
-      link.appendChild(top);
-      link.appendChild(excerpt);
-      resultsBox.appendChild(link);
-    });
-  }
-
   var searchTimer = null;
   function scheduleSearch() {
     window.clearTimeout(searchTimer);
@@ -397,7 +692,7 @@
               resultsBox.textContent = '';
               var error = document.createElement('p');
               error.className = 'search-empty';
-              error.textContent = 'Search index is unavailable. Refresh the page and try again.';
+              error.textContent = t('search.error');
               resultsBox.appendChild(error);
             }
           });
@@ -413,7 +708,10 @@
       if (indexData && !input.value.trim()) renderResults('');
     });
     input.addEventListener('keydown', function (event) {
-      if (event.key === 'ArrowDown') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSearch();
+      } else if (event.key === 'ArrowDown') {
         event.preventDefault();
         setSelected(selectedIndex + 1);
       } else if (event.key === 'ArrowUp') {
@@ -435,4 +733,9 @@
       })
       .catch(function () {});
   }
+
+  /* ---------- Initial state ---------- */
+
+  applyTheme(currentThemeChoice(), false);
+  applyLanguage(currentLang, false);
 })();

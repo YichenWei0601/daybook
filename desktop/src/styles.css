@@ -16,6 +16,10 @@ html {
   color-scheme: light;
 }
 
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
   overflow: hidden;
@@ -111,7 +115,7 @@ input[type="search"]::-webkit-search-decoration {
 
 .btn-primary:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .btn-primary:disabled {
@@ -158,7 +162,7 @@ input[type="search"]::-webkit-search-decoration {
   border: 0;
   border-radius: 5px;
   background: var(--danger);
-  color: #ffffff;
+  color: var(--paper);
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 500;
@@ -168,7 +172,7 @@ input[type="search"]::-webkit-search-decoration {
 }
 
 .btn-danger:hover {
-  background: #941e17;
+  background: var(--danger-hover);
 }
 
 .btn-danger:disabled {
@@ -301,7 +305,7 @@ input[type="search"]::-webkit-search-decoration {
 
 .new-entry-btn:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .new-entry-btn svg {
@@ -443,6 +447,10 @@ input[type="search"]::-webkit-search-decoration {
 
 .post-item:hover {
   background: rgba(17, 17, 16, 0.035);
+}
+
+:root[data-theme="dark"] .post-item:hover {
+  background: rgba(255, 255, 255, 0.045);
 }
 
 .post-item.is-active {
@@ -589,6 +597,10 @@ input[type="search"]::-webkit-search-decoration {
 .git-pill:hover {
   background: rgba(17, 17, 16, 0.04);
   color: var(--ink);
+}
+
+:root[data-theme="dark"] .git-pill:hover {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .git-pill svg {
@@ -805,7 +817,7 @@ input[type="search"]::-webkit-search-decoration {
 
 .upload-btn:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .upload-btn:disabled {
@@ -820,7 +832,7 @@ input[type="search"]::-webkit-search-decoration {
 
 .upload-btn.is-done {
   background: var(--ok);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .doc-head {
@@ -1011,10 +1023,25 @@ input[type="search"]::-webkit-search-decoration {
 }
 
 .doc-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   color: var(--ink-faint);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .doc-delete-btn:hover {
+  border-color: var(--line);
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -1563,6 +1590,10 @@ input[type="search"]::-webkit-search-decoration {
   animation: fade-in 0.16s ease both;
 }
 
+:root[data-theme="dark"] .modal-overlay {
+  background: rgba(0, 0, 0, 0.6);
+}
+
 .modal-card {
   display: flex;
   flex-direction: column;
@@ -1711,6 +1742,83 @@ input[type="search"]::-webkit-search-decoration {
   flex-shrink: 0;
   margin-top: 1px;
   color: var(--accent);
+}
+
+/* ---------- Segmented controls (settings) ---------- */
+
+.pref-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px 16px;
+}
+
+.pref-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pref-field-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.segmented {
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-soft);
+}
+
+.segmented-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.segmented-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.segmented-inline {
+  max-width: 260px;
+}
+
+.segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.segment:hover {
+  color: var(--ink);
+}
+
+.segment svg {
+  flex-shrink: 0;
+}
+
+.segment.is-active {
+  background: var(--ink);
+  color: var(--paper);
 }
 
 .settings-section {
@@ -1980,7 +2088,7 @@ input[type="search"]::-webkit-search-decoration {
 
 .toast.tone-error {
   background: var(--danger);
-  color: #ffffff;
+  color: var(--paper);
 }
 
 .toast button {

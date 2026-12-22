@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
@@ -15,6 +16,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(here, '..');
 const helper = path.join(here, 'helpers', 'browser-main.cjs');
 const screenshotDir = process.env.SITE_SCREENSHOT_DIR || '';
+
+// The shipped content/posts/ folder starts empty; browser checks run against
+// the sample entries kept under tests/fixtures/content instead.
+const fixtureContentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-site-content-'));
+fs.cpSync(path.join(here, 'fixtures', 'content'), fixtureContentDir, { recursive: true });
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -30,7 +36,7 @@ function freePort() {
 async function startServer(port) {
   const child = spawn(process.execPath, ['site/dev.mjs'], {
     cwd: projectRoot,
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), DAILY_CONTENT_DIR: fixtureContentDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -120,21 +126,112 @@ try {
   assert.equal(layout.heroTitle, 'Notes on ordinary days.');
   console.log('• desktop home renders:', layout.heroTitle);
 
-  // Theme toggle + persistence across reload.
+  // Appearance menu: light / dark / system, persisted across reload.
   const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await page.locator('[data-theme-toggle]').first().click();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.themeChoice),
+    'system',
+    'system is the default theme choice'
+  );
+  await page.locator('[data-pref-toggle]').click();
+  await page.waitForSelector('[data-pref-panel]:not([hidden])');
+  await shot(page, '01b-prefs-panel');
+  await page.locator('[data-theme-choice="dark"]').click();
   await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { label: 'dark theme' });
   await page.waitForTimeout(350);
   const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   assert.notEqual(lightBg, darkBg);
   assert.equal(await page.evaluate(() => localStorage.getItem('daily-theme')), 'dark');
-  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.themeChoice), 'dark');
+  await page.locator('[data-pref-toggle]').click();
+  await waitFor(async () => !(await page.locator('[data-pref-panel]').isVisible()), { label: 'prefs panel closed' });
+  await page.waitForTimeout(300);
   await shot(page, '02-home-dark', { fullPage: true });
   await page.reload();
   await page.waitForSelector('.page-home .hero-title');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark', 'theme persists after reload');
-  await page.locator('[data-theme-toggle]').first().click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.themeChoice), 'dark', 'theme choice persists after reload');
+
+  // Light choice overrides the system appearance.
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-theme-choice="light"]').click();
   await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', { label: 'light theme' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-theme')), 'light');
+
+  // System choice follows prefers-color-scheme changes live.
+  await page.locator('[data-theme-choice="system"]').click();
+  await waitFor(async () => (await page.evaluate(() => localStorage.getItem('daily-theme'))) === 'system', { label: 'system choice stored' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { label: 'system theme follows dark scheme' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', { label: 'system theme follows light scheme' });
+  await page.locator('[data-pref-toggle]').click();
+  await waitFor(async () => !(await page.locator('[data-pref-panel]').isVisible()), { label: 'prefs panel closed after theme checks' });
+  console.log('• appearance menu: light, dark and system (follows OS) work and persist');
+
+  // Language: switch to Chinese and back, formatted dates included.
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-lang-choice="zh"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.lang)) === 'zh', { label: 'Chinese language' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-lang')), 'zh');
+  assert.equal(await page.locator('#site-nav a', { hasText: '文章' }).count(), 1);
+  assert.equal(await page.locator('#site-nav a', { hasText: '归档' }).count(), 1);
+  assert.equal(await page.locator('.hero-title').innerText(), 'Notes on ordinary days.');
+  const zhHeroDate = await page.locator('.hero-date').innerText();
+  assert.match(zhHeroDate, /\d{4}年\d{1,2}月\d{1,2}日 星期[一二三四五六日]/);
+  assert.match(zhHeroDate, /第 \d+ 天 \/ 共 365 天/);
+  const zhStats = await page.locator('.hero-stats').innerText();
+  assert.match(zhStats, /5 篇/);
+  assert.match(zhStats, /8 个标签/);
+  assert.match(zhStats, /更新于 \d{4}年\d{1,2}月\d{1,2}日/);
+  assert.match(await page.locator('.entry-read').first().innerText(), /\d+ 分钟阅读/);
+  assert.equal(await page.locator('.search-trigger span').innerText(), '搜索');
+  assert.equal(await page.locator('.section-title').innerText(), '文章');
+  assert.match(await page.locator('.entry-month').first().innerText(), /^\d{4}年\d{1,2}月$/);
+  assert.equal(await page.locator('.pref-label').first().innerText(), '主题');
+  assert.equal(await page.locator('.pref-option[data-theme-choice="dark"]').innerText(), '深色');
+  await page.waitForTimeout(250);
+  await shot(page, '02b-home-zh', { fullPage: true });
+  await page.locator('[data-pref-toggle]').click();
+
+  await page.locator('.search-trigger').click();
+  await page.waitForSelector('#search-dialog[open]');
+  assert.equal(await page.locator('#search-input').getAttribute('placeholder'), '搜索标题、标签和正文…');
+  await page.locator('#search-input').fill('daikon');
+  await waitFor(async () => (await page.locator('.search-result').count()) >= 1, { label: 'Chinese search results' });
+  assert.match(await page.locator('.search-result-date').first().innerText(), /\d{4}年\d{1,2}月\d{1,2}日/);
+  await page.locator('#search-input').fill('zzzz-no-such-entry');
+  await waitFor(async () => (await page.locator('.search-empty').innerText()).includes('没有找到'), { label: 'Chinese empty search state' });
+  await page.keyboard.press('Escape');
+  await waitFor(async () => (await page.locator('#search-dialog[open]').count()) === 0, { label: 'Chinese search closed' });
+
+  await page.goto(`${baseUrl}posts/2026-12-18/`);
+  await page.waitForSelector('.post-title');
+  assert.equal(await page.locator('.toc-label').textContent(), '本页目录');
+  assert.match(await page.locator('.post-kicker').innerText(), /\d{4}年\d{1,2}月\d{1,2}日/);
+  assert.match(await page.locator('.post-words').innerText(), /\d+ 字/);
+  const zhCopy = page.locator('.code-copy').first();
+  await zhCopy.scrollIntoViewIfNeeded();
+  await zhCopy.click();
+  await waitFor(async () => (await zhCopy.innerText()) === '已复制', { label: 'Chinese copy feedback' });
+  await page.waitForTimeout(200);
+  await shot(page, '04b-post-zh', { fullPage: true });
+  await page.reload();
+  await page.waitForSelector('.post-title');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh', 'language persists after reload');
+  assert.match(await page.locator('.post-back').innerText(), /返回归档/);
+
+  // Back to English for the remaining checks.
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-lang-choice="en"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.lang)) === 'en', { label: 'English language' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-lang')), 'en');
+  assert.equal(await page.locator('.toc-label').textContent(), 'On this page');
+  await waitFor(async () => (await page.locator('.post-back').innerText()) === 'Back to archive →', { label: 'English post restored' });
+  await page.locator('[data-pref-toggle]').click();
+  await page.goto(baseUrl);
+  await page.waitForSelector('.page-home .hero-title');
+  console.log('• language menu switches English ⇄ 中文, formats dates and persists');
 
   // Search: open with button, query, keyboard selection, navigate.
   await page.locator('.search-trigger').click();
@@ -178,10 +275,14 @@ try {
   console.log('• post page: TOC highlight, copy button, reading progress');
 
   // Dark post screenshot.
-  await page.locator('[data-theme-toggle]').first().click();
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-theme-choice="dark"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { label: 'dark post theme' });
   await page.waitForTimeout(300);
   await shot(page, '05-post-dark');
-  await page.locator('[data-theme-toggle]').first().click();
+  await page.locator('[data-theme-choice="light"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', { label: 'light post theme' });
+  await page.locator('[data-pref-toggle]').click();
 
   // Archive, tags, tag detail, about and 404.
   await page.goto(`${baseUrl}archive/`);
@@ -221,6 +322,14 @@ try {
   assert.equal(mobile.menuVisible, true);
   assert.equal(mobile.navVisible, false);
   await shot(page, '07-mobile-home', { fullPage: true });
+  // The appearance panel fits inside a phone viewport.
+  await page.locator('[data-pref-toggle]').click();
+  await waitFor(async () => (await page.locator('[data-pref-panel]').isVisible()) === true, { label: 'mobile prefs panel open' });
+  const prefBox = await page.locator('[data-pref-panel]').boundingBox();
+  assert.ok(prefBox && prefBox.x >= 0 && prefBox.x + prefBox.width <= 390, `mobile prefs panel fits (${JSON.stringify(prefBox)})`);
+  await shot(page, '07b-mobile-prefs');
+  await page.keyboard.press('Escape');
+  await waitFor(async () => !(await page.locator('[data-pref-panel]').isVisible()), { label: 'mobile prefs panel closed' });
   await page.locator('[data-menu-toggle]').click();
   await waitFor(async () => (await page.evaluate(() => getComputedStyle(document.getElementById('site-nav')).display)) !== 'none', { label: 'mobile nav open' });
   await page.locator('#site-nav a', { hasText: 'Archive' }).click();
@@ -247,4 +356,5 @@ try {
 } finally {
   await app.close().catch(() => {});
   server.kill('SIGTERM');
+  fs.rmSync(fixtureContentDir, { recursive: true, force: true });
 }
