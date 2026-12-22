@@ -1,0 +1,418 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { EditorState } from '@codemirror/state';
+import {
+  EditorView,
+  drawSelection,
+  dropCursor,
+  keymap,
+  placeholder,
+  type ViewUpdate,
+} from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
+import { HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { tags as t } from '@lezer/highlight';
+
+export type FormatAction =
+  | 'h2'
+  | 'bold'
+  | 'italic'
+  | 'strike'
+  | 'mark'
+  | 'quote'
+  | 'code'
+  | 'codeblock'
+  | 'link'
+  | 'list'
+  | 'ordered'
+  | 'task'
+  | 'hr';
+
+export interface MarkdownEditorHandle {
+  focus(): void;
+  getValue(): string;
+  format(action: FormatAction): void;
+  insertImages(paths: string[]): void;
+}
+
+interface MarkdownEditorProps {
+  initialDoc: string;
+  onChange: (value: string) => void;
+  onImageFile: (file: File) => Promise<string | null>;
+}
+
+const markdownHighlight = HighlightStyle.define([
+  {
+    tag: t.heading1,
+    fontFamily: 'var(--font-sans)',
+    fontWeight: '600',
+    fontSize: '1.62em',
+    lineHeight: '1.25',
+    letterSpacing: '-0.03em',
+    color: 'var(--ink)',
+  },
+  {
+    tag: t.heading2,
+    fontFamily: 'var(--font-sans)',
+    fontWeight: '600',
+    fontSize: '1.3em',
+    lineHeight: '1.3',
+    letterSpacing: '-0.025em',
+    color: 'var(--ink)',
+  },
+  {
+    tag: [t.heading3, t.heading4, t.heading5, t.heading6],
+    fontFamily: 'var(--font-sans)',
+    fontWeight: '600',
+    fontSize: '1.08em',
+    letterSpacing: '-0.015em',
+    color: 'var(--ink)',
+  },
+  { tag: t.strong, fontWeight: '700', color: 'var(--ink)' },
+  { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through', color: 'var(--ink-faint)' },
+  { tag: t.monospace, fontFamily: 'var(--font-mono)', fontSize: '0.82em', color: 'var(--ink-soft)' },
+  { tag: [t.link, t.url], color: 'var(--accent)' },
+  { tag: t.quote, color: 'var(--ink-soft)', fontStyle: 'italic' },
+  { tag: t.contentSeparator, color: 'var(--line-strong)' },
+  { tag: [t.processingInstruction, t.meta, t.labelName], color: 'var(--ink-faint)' },
+]);
+
+const editorTheme = EditorView.theme(
+  {
+    '&': {
+      height: '100%',
+      backgroundColor: 'transparent',
+      color: 'var(--ink)',
+      fontSize: '17px',
+    },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': {
+      fontFamily: 'var(--font-serif)',
+      lineHeight: '1.8',
+      overflow: 'auto',
+      scrollbarWidth: 'thin',
+      scrollbarColor: 'var(--line-strong) transparent',
+    },
+    '.cm-content': {
+      maxWidth: '760px',
+      margin: '0 auto',
+      padding: '34px 42px 160px 44px',
+      caretColor: 'var(--accent)',
+      letterSpacing: '-0.002em',
+    },
+    '.cm-line': { padding: '0 2px' },
+    '.cm-cursor, .cm-dropCursor': {
+      borderLeftColor: 'var(--accent)',
+      borderLeftWidth: '2px',
+    },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+      backgroundColor: 'var(--selection)',
+    },
+    '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft)' },
+    '.cm-placeholder': { color: 'var(--ink-faint)', fontStyle: 'normal' },
+    '.cm-searchMatch': { backgroundColor: 'var(--mark-bg)', outline: '1px solid var(--line-strong)' },
+    '.cm-panels': {
+      backgroundColor: 'var(--paper-soft)',
+      color: 'var(--ink)',
+      fontFamily: 'var(--font-sans)',
+      fontSize: '12.5px',
+    },
+    '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--line)' },
+    '.cm-textfield': {
+      border: '1px solid var(--line-strong)',
+      borderRadius: '4px',
+      backgroundColor: 'var(--paper-raised)',
+      color: 'var(--ink)',
+    },
+    '.cm-button': {
+      border: '1px solid var(--line)',
+      borderRadius: '4px',
+      backgroundImage: 'none',
+      backgroundColor: 'var(--paper-raised)',
+      color: 'var(--ink)',
+    },
+  },
+  { dark: false }
+);
+
+function leadingBreaks(before: string): string {
+  if (!before) return '';
+  if (before.endsWith('\n\n')) return '';
+  if (before.endsWith('\n')) return '\n';
+  return '\n\n';
+}
+
+function wrapSelection(view: EditorView, before: string, after: string, placeholderText: string): void {
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to);
+  const content = selected || placeholderText;
+  const insert = `${before}${content}${after}`;
+  const selFrom = from + before.length;
+  const selTo = selFrom + content.length;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: selFrom, head: selTo },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+function toggleLinePrefix(view: EditorView, prefix: string, alternatives: string[] = []): void {
+  const { from, to } = view.state.selection.main;
+  const firstLine = view.state.doc.lineAt(from).number;
+  const lastLine = view.state.doc.lineAt(to).number;
+  const lines = [];
+  for (let n = firstLine; n <= lastLine; n += 1) lines.push(view.state.doc.line(n));
+  const allHave = lines.every((line) => line.text.startsWith(prefix) || line.text.trim() === '');
+  const candidates = [prefix, ...alternatives].sort((a, b) => b.length - a.length);
+  const changes = lines.map((line) => {
+    const text = line.text;
+    if (allHave) {
+      return { from: line.from, to: line.from + prefix.length, insert: '' };
+    }
+    if (!text.trim()) {
+      return { from: line.from, to: line.to, insert: prefix };
+    }
+    let stripped = text;
+    for (const candidate of candidates) {
+      if (stripped.startsWith(candidate)) {
+        stripped = stripped.slice(candidate.length);
+        break;
+      }
+    }
+    return { from: line.from, to: line.to, insert: `${prefix}${stripped}` };
+  });
+  view.dispatch({ changes, scrollIntoView: true });
+  view.focus();
+}
+
+function insertCodeBlock(view: EditorView): void {
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to);
+  const content = selected || 'code';
+  const lead = leadingBreaks(view.state.sliceDoc(0, from));
+  const insert = `${lead}\`\`\`\n${content}\n\`\`\`\n`;
+  const contentStart = from + lead.length + 4;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: contentStart, head: contentStart + content.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+function insertLink(view: EditorView): void {
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to) || 'link text';
+  const insert = `[${selected}](https://)`;
+  const urlStart = from + 1 + selected.length + 2;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: urlStart, head: urlStart + 'https://'.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+function insertHorizontalRule(view: EditorView): void {
+  const { from, to } = view.state.selection.main;
+  const lead = leadingBreaks(view.state.sliceDoc(0, from));
+  const insert = `${lead}---\n`;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+export function runFormat(view: EditorView, action: FormatAction): void {
+  switch (action) {
+    case 'h2':
+      toggleLinePrefix(view, '## ', ['# ', '### ', '#### ', '##### ', '###### ']);
+      break;
+    case 'bold':
+      wrapSelection(view, '**', '**', 'bold text');
+      break;
+    case 'italic':
+      wrapSelection(view, '*', '*', 'italic text');
+      break;
+    case 'strike':
+      wrapSelection(view, '~~', '~~', 'strikethrough text');
+      break;
+    case 'mark':
+      wrapSelection(view, '==', '==', 'highlighted text');
+      break;
+    case 'quote':
+      toggleLinePrefix(view, '> ');
+      break;
+    case 'code':
+      wrapSelection(view, '`', '`', 'code');
+      break;
+    case 'codeblock':
+      insertCodeBlock(view);
+      break;
+    case 'link':
+      insertLink(view);
+      break;
+    case 'list':
+      toggleLinePrefix(view, '- ', ['* ', '+ ', '1. ', '- [ ] ', '- [x] ']);
+      break;
+    case 'ordered':
+      toggleLinePrefix(view, '1. ', ['- ', '* ', '+ ', '- [ ] ']);
+      break;
+    case 'task':
+      toggleLinePrefix(view, '- [ ] ', ['- [x] ', '- [X] ', '- ', '* ']);
+      break;
+    case 'hr':
+      insertHorizontalRule(view);
+      break;
+    default:
+      break;
+  }
+}
+
+export function insertImagePaths(view: EditorView, paths: string[]): void {
+  if (!paths.length) return;
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to).trim();
+  const lead = selected ? '' : leadingBreaks(view.state.sliceDoc(0, from));
+  const lines = paths.map((assetPath) => `![${selected || 'image'}](${assetPath})`);
+  const insert = `${lead}${lines.join('\n')}\n`;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
+  function MarkdownEditor({ initialDoc, onChange, onImageFile }, ref) {
+    const hostRef = useRef<HTMLDivElement | null>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const onChangeRef = useRef(onChange);
+    const onImageFileRef = useRef(onImageFile);
+    const initialDocRef = useRef(initialDoc);
+    onChangeRef.current = onChange;
+    onImageFileRef.current = onImageFile;
+
+    useEffect(() => {
+      if (!hostRef.current) return undefined;
+
+      const handleImageFile = async (view: EditorView, file: File) => {
+        const path = await onImageFileRef.current(file);
+        if (path) insertImagePaths(view, [path]);
+      };
+
+      const state = EditorState.create({
+        doc: initialDocRef.current,
+        extensions: [
+          history(),
+          drawSelection(),
+          dropCursor(),
+          indentOnInput(),
+          EditorView.lineWrapping,
+          EditorState.allowMultipleSelections.of(true),
+          search({ top: true }),
+          highlightSelectionMatches(),
+          syntaxHighlighting(markdownHighlight),
+          markdown({
+            base: markdownLanguage,
+            codeLanguages: languages,
+          }),
+          editorTheme,
+          placeholder('Start writing today’s entry…'),
+          keymap.of([
+            { key: 'Mod-b', run: (view) => { runFormat(view, 'bold'); return true; } },
+            { key: 'Mod-i', run: (view) => { runFormat(view, 'italic'); return true; } },
+            { key: 'Mod-k', run: (view) => { runFormat(view, 'link'); return true; } },
+            {
+              key: 'Mod-Shift-x',
+              run: (view) => {
+                runFormat(view, 'strike');
+                return true;
+              },
+            },
+            ...defaultKeymap,
+            ...historyKeymap,
+            ...searchKeymap,
+            indentWithTab,
+          ]),
+          EditorView.domEventHandlers({
+            paste(event, view) {
+              const items = event.clipboardData?.items;
+              if (!items) return false;
+              for (const item of Array.from(items)) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                  const file = item.getAsFile();
+                  if (!file) continue;
+                  event.preventDefault();
+                  void handleImageFile(view, file);
+                  return true;
+                }
+              }
+              return false;
+            },
+            drop(event, view) {
+              const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
+                file.type.startsWith('image/')
+              );
+              if (!files.length) return false;
+              event.preventDefault();
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (pos != null) {
+                view.dispatch({ selection: { anchor: pos } });
+              }
+              void (async () => {
+                const paths: string[] = [];
+                for (const file of files) {
+                  const path = await onImageFileRef.current(file);
+                  if (path) paths.push(path);
+                }
+                if (paths.length) insertImagePaths(view, paths);
+              })();
+              return true;
+            },
+          }),
+          EditorView.updateListener.of((update: ViewUpdate) => {
+            if (update.docChanged) {
+              onChangeRef.current(update.state.doc.toString());
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({ state, parent: hostRef.current });
+      viewRef.current = view;
+      return () => {
+        view.destroy();
+        viewRef.current = null;
+      };
+    }, []);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus() {
+          viewRef.current?.focus();
+        },
+        getValue() {
+          return viewRef.current?.state.doc.toString() ?? initialDocRef.current;
+        },
+        format(action: FormatAction) {
+          if (viewRef.current) runFormat(viewRef.current, action);
+        },
+        insertImages(paths: string[]) {
+          if (viewRef.current) insertImagePaths(viewRef.current, paths);
+        },
+      }),
+      []
+    );
+
+    return <div className="editor-host" ref={hostRef} />;
+  }
+);

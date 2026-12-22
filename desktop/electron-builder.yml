@@ -1,0 +1,27 @@
+appId: com.owei.daily
+productName: Daybook
+copyright: Copyright © 2026 Owei
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asar: true
+npmRebuild: false
+artifactName: Daybook-${version}-${arch}.${ext}
+mac:
+  target:
+    - target: dir
+      arch:
+        - arm64
+  category: public.app-category.productivity
+  icon: build/icon.icns
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    CFBundleDisplayName: Daybook
+    LSMinimumSystemVersion: "11.0"
+    NSHighResolutionCapable: true

@@ -1,0 +1,40 @@
+{
+  "name": "daily-desktop",
+  "productName": "Daybook",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Daybook · a local-first Markdown journal",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && node scripts/build-main.mjs",
+    "dist": "npm run build && electron-builder --mac dir",
+    "dist:dmg": "npm run build && electron-builder --mac dmg",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.8.1",
+    "@codemirror/lang-markdown": "^6.3.4",
+    "@codemirror/language": "^6.11.3",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/search": "^6.5.11",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.6",
+    "@daily/core": "*",
+    "@lezer/highlight": "^1.2.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^8.4.5"
+  },
+  "author": "Owei"
+}

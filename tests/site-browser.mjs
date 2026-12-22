@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// Browser-level checks for the public website (theme, search, TOC, copy,
+// mobile navigation, 404, overflow) using Electron as the Chromium engine.
+//
+// Usage: node tests/site-browser.mjs   (set SITE_SCREENSHOT_DIR to save screenshots)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(here, '..');
+const helper = path.join(here, 'helpers', 'browser-main.cjs');
+const screenshotDir = process.env.SITE_SCREENSHOT_DIR || '';
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+async function startServer(port) {
+  const child = spawn(process.execPath, ['site/dev.mjs'], {
+    cwd: projectRoot,
+    env: { ...process.env, PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  const started = Date.now();
+  await new Promise((resolve, reject) => {
+    const onData = (chunk) => {
+      output += chunk.toString();
+      if (output.includes('Local preview is running')) resolve();
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', (chunk) => {
+      output += chunk.toString();
+    });
+    child.once('exit', (code) => reject(new Error(`server exited early (${code}): ${output}`)));
+    const timer = setInterval(() => {
+      if (Date.now() - started > 8000) {
+        clearInterval(timer);
+        reject(new Error(`server start timeout: ${output}`));
+      }
+    }, 100);
+    const origResolve = resolve;
+    resolve = (value) => {
+      clearInterval(timer);
+      origResolve(value);
+    };
+  });
+  return child;
+}
+
+async function shot(page, name, options = {}) {
+  if (!screenshotDir) return;
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), ...options });
+}
+
+async function waitFor(check, { timeout = 8000, interval = 100, label = 'condition' } = {}) {
+  const started = Date.now();
+  let last;
+  while (Date.now() - started < timeout) {
+    try {
+      last = await check();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  throw new Error(`Timed out waiting for ${label}${last instanceof Error ? `: ${last.message}` : ''}`);
+}
+
+const port = await freePort();
+const baseUrl = `http://127.0.0.1:${port}/`;
+const server = await startServer(port);
+
+const app = await electron.launch({
+  args: [helper],
+  env: { ...process.env, BROWSER_URL: baseUrl, BROWSER_WIDTH: '1440', BROWSER_HEIGHT: '1000' },
+});
+const page = await app.firstWindow();
+const errors = [];
+let expecting404 = false;
+page.on('pageerror', (error) => errors.push(error.message));
+page.on('console', (message) => {
+  if (message.type() !== 'error') return;
+  // The intentional 404-page check below logs the missing document itself.
+  if (expecting404 && /404 \(Not Found\)/.test(message.text())) return;
+  errors.push(message.text());
+});
+
+try {
+  await page.waitForSelector('.page-home .hero-title', { timeout: 15000 });
+  await page.waitForTimeout(900);
+
+  // Desktop home: layout, no horizontal overflow, full-page screenshot.
+  const layout = await page.evaluate(() => ({
+    width: window.innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    title: document.title,
+    heroTitle: document.querySelector('.hero-title')?.textContent,
+    entryCount: document.querySelectorAll('.entry-row').length,
+  }));
+  assert.ok(layout.width >= 1200, `desktop viewport (${layout.width})`);
+  assert.ok(layout.scrollWidth <= layout.width, 'no horizontal overflow on home');
+  assert.equal(layout.entryCount, 5);
+  assert.match(layout.title, /Daybook/);
+  await shot(page, '01-home-light', { fullPage: true });
+  assert.equal(layout.heroTitle, 'Notes on ordinary days.');
+  console.log('• desktop home renders:', layout.heroTitle);
+
+  // Theme toggle + persistence across reload.
+  const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.locator('[data-theme-toggle]').first().click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { label: 'dark theme' });
+  await page.waitForTimeout(350);
+  const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.notEqual(lightBg, darkBg);
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-theme')), 'dark');
+  await page.waitForTimeout(350);
+  await shot(page, '02-home-dark', { fullPage: true });
+  await page.reload();
+  await page.waitForSelector('.page-home .hero-title');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark', 'theme persists after reload');
+  await page.locator('[data-theme-toggle]').first().click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', { label: 'light theme' });
+
+  // Search: open with button, query, keyboard selection, navigate.
+  await page.locator('.search-trigger').click();
+  await page.waitForSelector('#search-dialog[open]');
+  await page.locator('#search-input').fill('daikon');
+  await waitFor(async () => (await page.locator('.search-result').count()) >= 1, { label: 'search results' });
+  assert.match(await page.locator('.search-result-title').first().innerText(), /A Pot of Soup Before the Solstice/);
+  assert.ok((await page.locator('.search-result mark').count()) >= 1, 'search highlights query');
+  await page.waitForTimeout(200);
+  await shot(page, '03-search');
+  await page.locator('#search-input').fill('zzzz-no-such-entry');
+  await waitFor(async () => (await page.locator('.search-empty').innerText()).includes('No entries found'), { label: 'empty search state' });
+  await page.locator('#search-input').fill('Markdown');
+  await waitFor(async () => (await page.locator('.search-result').count()) >= 1);
+  await page.locator('#search-input').press('Enter');
+  await page.waitForURL(/\/posts\/2026-12-18\/$/);
+  await page.waitForSelector('.post-title');
+  assert.match(await page.locator('.post-title').innerText(), /A Year of Journaling in Markdown/);
+  console.log('• search opens, highlights, handles empty state and navigates');
+
+  // Keyboard shortcut opens search, Escape closes.
+  await page.keyboard.press('/');
+  await page.waitForSelector('#search-dialog[open]');
+  await page.keyboard.press('Escape');
+  await waitFor(async () => (await page.locator('#search-dialog[open]').count()) === 0, { label: 'search closed with escape' });
+
+  // Post page: TOC, copy code, reading progress, mobile TOC structure.
+  const tocCount = await page.locator('.post-toc a').count();
+  assert.ok(tocCount >= 3, 'TOC links present');
+  const copyButton = page.locator('.code-copy').first();
+  await copyButton.scrollIntoViewIfNeeded();
+  await copyButton.click();
+  await waitFor(async () => (await copyButton.innerText()) === 'Copied', { label: 'copy feedback' });
+  await page.locator('.post-toc a', { hasText: 'A few ways I use it' }).click();
+  await page.waitForTimeout(900);
+  const activeToc = await page.locator('.post-toc a.is-active').innerText().catch(() => '');
+  assert.match(activeToc, /A few ways I use it|A few small lessons/, 'TOC highlights current section');
+  const progressWidth = await page.evaluate(() => document.getElementById('read-progress')?.style.width || '0%');
+  assert.ok(parseFloat(progressWidth) > 0, `reading progress advances (${progressWidth})`);
+  await shot(page, '04-post-light', { fullPage: true });
+  console.log('• post page: TOC highlight, copy button, reading progress');
+
+  // Dark post screenshot.
+  await page.locator('[data-theme-toggle]').first().click();
+  await page.waitForTimeout(300);
+  await shot(page, '05-post-dark');
+  await page.locator('[data-theme-toggle]').first().click();
+
+  // Archive, tags, tag detail, about and 404.
+  await page.goto(`${baseUrl}archive/`);
+  await page.waitForSelector('.archive-year');
+  assert.equal(await page.locator('.archive-row').count(), 5);
+  await page.goto(`${baseUrl}tags/`);
+  await page.waitForSelector('.tag-row');
+  await page.locator('.tag-row', { hasText: 'Thinking' }).click();
+  await page.waitForURL(/\/tags\/thinking\/$/);
+  await waitFor(async () => (await page.locator('.entry-row').count()) === 2, { label: 'tag detail entries' });
+  await page.goto(`${baseUrl}about/`);
+  await page.waitForSelector('.about-body');
+  assert.match(await page.locator('.page-title').innerText(), /About/);
+  const aboutRssHref = await page.locator('.about-body a', { hasText: 'RSS' }).getAttribute('href');
+  assert.equal(aboutRssHref, '/rss.xml');
+  expecting404 = true;
+  const notFoundResponse = await page.goto(`${baseUrl}not-a-real-page/`);
+  expecting404 = false;
+  assert.equal(notFoundResponse.status(), 404);
+  await page.waitForSelector('.not-found-code');
+  await shot(page, '06-404');
+  console.log('• archive, tags, about and 404 pages work');
+
+  // Mobile layout.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(baseUrl);
+  await page.waitForSelector('.page-home .hero-title');
+  await page.waitForTimeout(700);
+  const mobile = await page.evaluate(() => ({
+    width: window.innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    menuVisible: getComputedStyle(document.querySelector('[data-menu-toggle]')).display !== 'none',
+    navVisible: getComputedStyle(document.getElementById('site-nav')).display !== 'none',
+  }));
+  assert.ok(mobile.width <= 400, `mobile viewport (${mobile.width})`);
+  assert.ok(mobile.scrollWidth <= mobile.width, `no horizontal overflow on mobile (${mobile.scrollWidth} vs ${mobile.width})`);
+  assert.equal(mobile.menuVisible, true);
+  assert.equal(mobile.navVisible, false);
+  await shot(page, '07-mobile-home', { fullPage: true });
+  await page.locator('[data-menu-toggle]').click();
+  await waitFor(async () => (await page.evaluate(() => getComputedStyle(document.getElementById('site-nav')).display)) !== 'none', { label: 'mobile nav open' });
+  await page.locator('#site-nav a', { hasText: 'Archive' }).click();
+  await page.waitForURL(/\/archive\/$/);
+  await page.waitForSelector('.archive-year');
+  const mobileArchive = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  assert.ok(mobileArchive.sw <= mobileArchive.w, 'no horizontal overflow on mobile archive');
+  await page.goto(`${baseUrl}posts/2026-12-18/`);
+  await page.waitForSelector('.post-title');
+  await page.waitForTimeout(400);
+  const mobilePost = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  assert.ok(mobilePost.sw <= mobilePost.w, `no horizontal overflow on mobile post (${mobilePost.sw} vs ${mobilePost.w})`);
+  assert.equal(await page.locator('.toc-mobile').isVisible(), true);
+  assert.equal(await page.locator('.post-toc').isVisible(), false);
+  await shot(page, '08-mobile-post', { fullPage: true });
+  console.log('• mobile layout, menu navigation and mobile TOC work without overflow');
+
+  assert.deepEqual(errors, [], 'no console or page errors');
+  console.log('\n✓ Website browser checks passed');
+} catch (error) {
+  await shot(page, '99-failure').catch(() => {});
+  console.error('\n✗ Site browser check failed:', error);
+  process.exitCode = 1;
+} finally {
+  await app.close().catch(() => {});
+  server.kill('SIGTERM');
+}

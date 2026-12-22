@@ -1,0 +1,29 @@
+{
+  "name": "daily-daybook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Markdown 日常日志网站 + 本地桌面写作应用",
+  "workspaces": [
+    "core",
+    "site",
+    "desktop"
+  ],
+  "scripts": {
+    "assets": "node core/scripts/generate-assets.mjs",
+    "dev:site": "npm run assets && npm run dev -w site",
+    "build:site": "npm run assets && npm run build -w site",
+    "preview:site": "npm run preview -w site",
+    "dev:app": "npm run assets && node scripts/ensure-electron.mjs && npm run dev -w desktop",
+    "build:app": "npm run assets && npm run build -w desktop",
+    "dist:app": "npm run assets && node scripts/ensure-electron.mjs && npm run dist -w desktop",
+    "test": "npm run assets && node --test tests/*.test.mjs",
+    "setup:electron": "node scripts/ensure-electron.mjs",
+    "dist:app:dmg": "npm run assets && node scripts/ensure-electron.mjs && npm run dist:dmg -w desktop"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}
