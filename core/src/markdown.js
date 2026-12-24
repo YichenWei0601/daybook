@@ -101,6 +101,34 @@ function headingRule(state) {
   }
 }
 
+// Block tokens that get `data-source-line` / `data-source-end-line` attributes
+// (1-based, end inclusive) when rendering with `sourceLines: true`. The desktop
+// preview uses them to jump from a double-clicked element to its Markdown source.
+const SOURCE_LINE_TOKENS = new Set([
+  'paragraph_open',
+  'heading_open',
+  'blockquote_open',
+  'bullet_list_open',
+  'ordered_list_open',
+  'list_item_open',
+  'table_open',
+  'hr',
+  'fence',
+  'code_block',
+  'math_block',
+]);
+
+function sourceLineRule(state) {
+  if (!state.env || !state.env.sourceLines) return;
+  for (const token of state.tokens) {
+    if (!SOURCE_LINE_TOKENS.has(token.type) || !Array.isArray(token.map) || token.map.length < 2) continue;
+    const [start, end] = token.map;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    token.attrSet('data-source-line', String(start + 1));
+    token.attrSet('data-source-end-line', String(end));
+  }
+}
+
 function resolveImageSrc(src, env) {
   if (!src) return src;
   if (typeof env.imageResolver === 'function') return env.imageResolver(src);
@@ -111,7 +139,7 @@ function resolveImageSrc(src, env) {
   return src;
 }
 
-function renderCodeBlock(str, lang, md, renderLang = 'en') {
+function renderCodeBlock(str, lang, md, renderLang = 'en', attrs = '') {
   const rawLang = String(lang || '').trim().split(/\s+/)[0] || '';
   let highlighted = md.utils.escapeHtml(str);
   let className = 'hljs';
@@ -126,7 +154,7 @@ function renderCodeBlock(str, lang, md, renderLang = 'en') {
   const label = md.utils.escapeHtml(rawLang || 'text');
   const copyLabel = md.utils.escapeHtml(sharedT(renderLang, 'code.copy'));
   return (
-    `<div class="code-block" data-lang="${label}">` +
+    `<div class="code-block" data-lang="${label}"${attrs}>` +
     `<div class="code-bar"><span class="code-lang">${label}</span>` +
     `<button type="button" class="code-copy" data-copy-code data-i18n="code.copy">${copyLabel}</button></div>` +
     `<pre><code class="${className}">${highlighted}</code></pre></div>\n`
@@ -149,6 +177,7 @@ function getMd() {
 
   md.core.ruler.push('callouts', calloutRule);
   md.core.ruler.push('collect_headings', headingRule);
+  md.core.ruler.push('source_lines', sourceLineRule);
 
   const defaultImage =
     md.renderer.rules.image ||
@@ -186,16 +215,17 @@ function getMd() {
     return defaultLinkOpen(tokens, idx, options, env, self);
   };
 
-  md.renderer.rules.fence = (tokens, idx, _options, env) => {
+  md.renderer.rules.fence = (tokens, idx, _options, env, self) => {
     const token = tokens[idx];
     const lang = token.info ? token.info.trim().split(/\s+/)[0] : '';
-    return renderCodeBlock(token.content, lang, md, normalizeLang(env && env.lang));
+    return renderCodeBlock(token.content, lang, md, normalizeLang(env && env.lang), self.renderAttrs(token));
   };
 
-  md.renderer.rules.code_block = (tokens, idx, _options, env) =>
-    renderCodeBlock(tokens[idx].content, '', md, normalizeLang(env && env.lang));
+  md.renderer.rules.code_block = (tokens, idx, _options, env, self) =>
+    renderCodeBlock(tokens[idx].content, '', md, normalizeLang(env && env.lang), self.renderAttrs(tokens[idx]));
 
-  md.renderer.rules.table_open = () => '<div class="table-wrap"><table>';
+  md.renderer.rules.table_open = (tokens, idx, _options, _env, self) =>
+    `<div class="table-wrap"><table${self.renderAttrs(tokens[idx])}>`;
   md.renderer.rules.table_close = () => '</table></div>';
 
   mdInstance = md;
@@ -205,7 +235,7 @@ function getMd() {
 /**
  * Render markdown to HTML.
  * @param {string} source
- * @param {{assetBase?: string, imageResolver?: (src: string) => string, basePath?: string, linkResolver?: (href: string) => string, lang?: string}} [options]
+ * @param {{assetBase?: string, imageResolver?: (src: string) => string, basePath?: string, linkResolver?: (href: string) => string, lang?: string, sourceLines?: boolean}} [options]
  */
 export function renderMarkdown(source, options = {}) {
   const md = getMd();
@@ -215,6 +245,7 @@ export function renderMarkdown(source, options = {}) {
     basePath: options.basePath || '',
     linkResolver: options.linkResolver,
     lang: normalizeLang(options.lang),
+    sourceLines: Boolean(options.sourceLines),
     headings: [],
   };
   let html = md.render(String(source || ''), env);

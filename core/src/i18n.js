@@ -328,6 +328,10 @@ const APP_STRINGS_BY_LANG = {
       preview: 'Preview',
       previewTitle: 'Preview — the rendered page only',
       groupLabel: 'View mode',
+      dividerTitle: 'Drag to resize · double-click to reset',
+      collapseEditor: 'Collapse editor',
+      showEditor: 'Show editor',
+      showEditorTitle: 'Show the editor and preview side by side',
     },
     toolbar: {
       heading: 'Heading',
@@ -405,6 +409,7 @@ const APP_STRINGS_BY_LANG = {
       notePublic: 'Same typography as the website',
       draftBanner: 'Draft · Not shown on the public site',
       empty: 'Write the first line on the left, and the rendered page appears here.',
+      jumpTitle: 'Double-click a block to jump to its Markdown source on the left',
     },
     empty: {
       kicker: '{weekday}, {date} · Day {day} of {total}',
@@ -650,6 +655,10 @@ const APP_STRINGS_BY_LANG = {
       preview: '预览',
       previewTitle: '预览——仅显示渲染后的页面',
       groupLabel: '视图模式',
+      dividerTitle: '拖动调整宽度 · 双击恢复对半',
+      collapseEditor: '收起编辑栏',
+      showEditor: '显示编辑栏',
+      showEditorTitle: '并排显示编辑器和预览',
     },
     toolbar: {
       heading: '标题',
@@ -727,6 +736,7 @@ const APP_STRINGS_BY_LANG = {
       notePublic: '与网站相同的排版',
       draftBanner: '草稿 · 不会出现在公开站点',
       empty: '在左侧写下第一行，渲染后的页面会出现在这里。',
+      jumpTitle: '双击任意段落，跳到左侧对应的 Markdown 源码',
     },
     empty: {
       kicker: '{date} {weekday} · 第 {day} 天 / 共 {total} 天',

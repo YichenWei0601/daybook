@@ -43,6 +43,7 @@ declare module '@daily/core/markdown' {
       basePath?: string;
       linkResolver?: (href: string) => string;
       lang?: string;
+      sourceLines?: boolean;
     }
   ): { html: string; headings: Heading[]; allHeadings: Heading[] };
   export function plainText(markdown: string): string;

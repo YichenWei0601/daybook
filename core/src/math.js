@@ -224,6 +224,6 @@ export function mathPlugin(md) {
   md.renderer.rules.math_display = (tokens, idx) =>
     `<span class="math math-display">${renderTex(tokens[idx].content, { displayMode: true })}</span>`;
 
-  md.renderer.rules.math_block = (tokens, idx) =>
-    `<div class="math math-block">${renderTex(tokens[idx].content, { displayMode: true })}</div>\n`;
+  md.renderer.rules.math_block = (tokens, idx, _options, _env, self) =>
+    `<div class="math math-block"${self.renderAttrs(tokens[idx])}>${renderTex(tokens[idx].content, { displayMode: true })}</div>\n`;
 }

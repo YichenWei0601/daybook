@@ -4,7 +4,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -32,6 +35,8 @@ import {
   MapPin,
   Minus,
   MonitorPlay,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Quote,
   Smile,
@@ -95,6 +100,27 @@ const VIEW_MODE_ICONS: Record<ViewMode, ReactNode> = {
   write: <PenLine size={14} />,
   preview: <Eye size={14} />,
 };
+
+// Split view: the editor share of the usable width (the divider column is fixed).
+const SPLIT_MIN = 0.25;
+const SPLIT_MAX = 0.75;
+const SPLIT_HANDLE_WIDTH = 11;
+const SPLIT_STEP = 0.02;
+const SPLIT_KEY = 'daily-split-ratio';
+
+function clampSplitRatio(value: number): number {
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value));
+}
+
+function initialSplitRatio(): number {
+  try {
+    const stored = parseFloat(localStorage.getItem(SPLIT_KEY) || '');
+    if (Number.isFinite(stored)) return clampSplitRatio(stored);
+  } catch {
+    /* ignore */
+  }
+  return 0.5;
+}
 
 function viewModes(t: Translate): { id: ViewMode; label: string; title: string; icon: ReactNode }[] {
   return [
@@ -185,6 +211,8 @@ export default function App() {
     return 'split';
   });
   const [search, setSearch] = useState('');
+  const [splitRatio, setSplitRatio] = useState<number>(initialSplitRatio);
+  const [resizing, setResizing] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
@@ -197,6 +225,10 @@ export default function App() {
 
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const splitGridRef = useRef<HTMLDivElement | null>(null);
+  const splitDragRef = useRef<{ startX: number; startRatio: number; usable: number; pointerId: number } | null>(null);
+  // A preview double-click that needs the editor pane back before it can jump.
+  const pendingRevealRef = useRef<{ line: number; endLine: number } | null>(null);
   const appStateRef = useRef<AppState | null>(null);
   appStateRef.current = appState;
 
@@ -542,6 +574,106 @@ export default function App() {
     }
   }, []);
 
+  // Persist the split ratio once a drag has settled.
+  useEffect(() => {
+    if (resizing) return;
+    try {
+      localStorage.setItem(SPLIT_KEY, splitRatio.toFixed(4));
+    } catch {
+      /* ignore */
+    }
+  }, [splitRatio, resizing]);
+
+  // Drag the divider between editor and preview. Listening on the window keeps
+  // the drag alive when the pointer leaves the narrow handle column.
+  useEffect(() => {
+    if (!resizing) return undefined;
+    document.body.classList.add('is-resizing');
+    const onMove = (event: PointerEvent) => {
+      const drag = splitDragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const next = drag.startRatio + (event.clientX - drag.startX) / drag.usable;
+      setSplitRatio(clampSplitRatio(next));
+    };
+    const stop = (event?: PointerEvent) => {
+      const drag = splitDragRef.current;
+      if (drag && event && event.pointerId !== drag.pointerId) return;
+      splitDragRef.current = null;
+      setResizing(false);
+    };
+    const onBlur = () => stop();
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.body.classList.remove('is-resizing');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      window.removeEventListener('blur', onBlur);
+      splitDragRef.current = null;
+    };
+  }, [resizing]);
+
+  const handleSplitPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const grid = splitGridRef.current;
+      if (!grid) return;
+      event.preventDefault();
+      const rect = grid.getBoundingClientRect();
+      splitDragRef.current = {
+        startX: event.clientX,
+        startRatio: splitRatio,
+        usable: Math.max(1, rect.width - SPLIT_HANDLE_WIDTH),
+        pointerId: event.pointerId,
+      };
+      setResizing(true);
+    },
+    [splitRatio]
+  );
+
+  const handleSplitReset = useCallback(() => setSplitRatio(0.5), []);
+
+  const handleSplitKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 0.1 : SPLIT_STEP;
+    switch (event.key) {
+      case 'ArrowLeft':
+        event.preventDefault();
+        setSplitRatio((value) => clampSplitRatio(value - step));
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        setSplitRatio((value) => clampSplitRatio(value + step));
+        break;
+      case 'Home':
+        event.preventDefault();
+        setSplitRatio(SPLIT_MIN);
+        break;
+      case 'End':
+        event.preventDefault();
+        setSplitRatio(SPLIT_MAX);
+        break;
+      case 'Enter':
+        event.preventDefault();
+        setSplitRatio(0.5);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  // A preview double-click while the editor was hidden (Preview view) asks for
+  // the editor back; jump once the editor pane has mounted.
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (!pending || viewMode === 'preview') return undefined;
+    pendingRevealRef.current = null;
+    const frame = requestAnimationFrame(() => editorRef.current?.revealLine(pending.line, pending.endLine));
+    return () => cancelAnimationFrame(frame);
+  }, [viewMode]);
+
   const openSettings = useCallback((notice?: string) => {
     setSettingsNotice(notice || null);
     setSettingsOpen(true);
@@ -584,6 +716,33 @@ export default function App() {
       if (/^https?:\/\//i.test(href)) void window.daily.openExternal(href);
     },
     [t]
+  );
+
+  // Double-clicking a block in the preview moves the editor to the matching source lines.
+  const handlePreviewDoubleClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('a, button, input, summary, [data-copy-code]')) return;
+      const root = event.currentTarget;
+      let block = target.closest('[data-source-line]') as HTMLElement | null;
+      if (block && !root.contains(block)) block = null;
+      if (!block) {
+        // Double-clicks in the gaps between blocks snap to the last block above the pointer.
+        const blocks = Array.from(root.querySelectorAll<HTMLElement>('[data-source-line]'));
+        block = blocks.filter((element) => element.getBoundingClientRect().top <= event.clientY).pop() || null;
+      }
+      if (!block) return;
+      const line = Number(block.dataset.sourceLine);
+      if (!Number.isFinite(line) || line < 1) return;
+      const endLine = Number(block.dataset.sourceEndLine) || line;
+      if (viewMode === 'preview') {
+        pendingRevealRef.current = { line, endLine };
+        changeView('split');
+        return;
+      }
+      editorRef.current?.revealLine(line, endLine);
+    },
+    [changeView, viewMode]
   );
 
   const handleImageFile = useCallback(
@@ -1112,7 +1271,15 @@ export default function App() {
               </div>
             </section>
 
-            <div className={`editor-grid mode-${viewMode}`}>
+            <div
+              className={`editor-grid mode-${viewMode}${resizing ? ' is-resizing' : ''}`}
+              ref={splitGridRef}
+              style={
+                viewMode === 'split'
+                  ? ({ gridTemplateColumns: `${splitRatio}fr ${SPLIT_HANDLE_WIDTH}px ${1 - splitRatio}fr` } as CSSProperties)
+                  : undefined
+              }
+            >
               {viewMode !== 'preview' ? (
                 <section className="pane pane-editor" aria-label={t('editor.paneAria')}>
                   <div className="pane-bar">
@@ -1145,7 +1312,20 @@ export default function App() {
                         </div>
                       ))}
                     </div>
-                    <span className="pane-label">{t('editor.label')}</span>
+                    <div className="pane-bar-side">
+                      <span className="pane-label">{t('editor.label')}</span>
+                      {viewMode === 'split' ? (
+                        <button
+                          type="button"
+                          className="pane-bar-btn"
+                          onClick={() => changeView('preview')}
+                          title={t('view.collapseEditor')}
+                          aria-label={t('view.collapseEditor')}
+                        >
+                          <PanelLeftClose size={15} />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="editor-area">
                     <MarkdownEditor
@@ -1165,10 +1345,43 @@ export default function App() {
                 </section>
               ) : null}
 
+              {viewMode === 'split' ? (
+                <div
+                  className={`split-handle${resizing ? ' is-dragging' : ''}`}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t('view.dividerTitle')}
+                  aria-valuemin={Math.round(SPLIT_MIN * 100)}
+                  aria-valuemax={Math.round(SPLIT_MAX * 100)}
+                  aria-valuenow={Math.round(splitRatio * 100)}
+                  tabIndex={0}
+                  title={t('view.dividerTitle')}
+                  onPointerDown={handleSplitPointerDown}
+                  onDoubleClick={handleSplitReset}
+                  onKeyDown={handleSplitKeyDown}
+                >
+                  <span className="split-handle-grip" aria-hidden="true" />
+                </div>
+              ) : null}
+
               {viewMode !== 'write' ? (
                 <section className="pane pane-preview" aria-label={t('previewPane.aria')}>
                   <div className="pane-bar">
-                    <span className="pane-label">{t('previewPane.label')}</span>
+                    <div className="pane-bar-side">
+                      {viewMode === 'preview' ? (
+                        <button
+                          type="button"
+                          className="pane-bar-btn pane-bar-btn-labeled"
+                          onClick={() => changeView('split')}
+                          title={t('view.showEditorTitle')}
+                          aria-label={t('view.showEditor')}
+                        >
+                          <PanelLeftOpen size={15} />
+                          <span>{t('view.showEditor')}</span>
+                        </button>
+                      ) : null}
+                      <span className="pane-label">{t('previewPane.label')}</span>
+                    </div>
                     <span className="pane-preview-note">
                       {meta.draft ? t('previewPane.noteDraft') : t('previewPane.notePublic')}
                     </span>
@@ -1220,6 +1433,8 @@ export default function App() {
                         <div
                           className="prose"
                           onClick={handlePreviewClick}
+                          onDoubleClick={handlePreviewDoubleClick}
+                          title={t('previewPane.jumpTitle')}
                           dangerouslySetInnerHTML={{ __html: previewHtml }}
                         />
                       ) : (

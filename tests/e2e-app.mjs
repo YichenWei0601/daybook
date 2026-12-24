@@ -190,6 +190,56 @@ try {
   await screenshot(page, '02-rich-post');
   log('rich Markdown (including KaTeX math) renders in live preview');
 
+  // Double-click a block in the preview -> the editor jumps to its Markdown source lines.
+  assert.ok((await page.locator('.preview-inner .prose [data-source-line]').count()) >= 15, 'preview blocks carry source lines');
+  const codeIntro = page.locator('.preview-inner .prose p', { hasText: 'Code blocks are useful too' });
+  await codeIntro.scrollIntoViewIfNeeded();
+  await codeIntro.dblclick();
+  await waitFor(
+    async () =>
+      (await page.locator('.editor-host .cm-jump-target').first().innerText().catch(() => '')).startsWith(
+        'Code blocks are useful too'
+      ),
+    { label: 'paragraph jump highlight in editor' }
+  );
+  assert.equal(
+    await page.evaluate(() => Boolean(document.activeElement?.closest('.editor-host'))),
+    true,
+    'editor is focused after the jump'
+  );
+  // CodeMirror finishes measuring the new highlight before it scrolls; wait for it to settle.
+  const jumpOffset = await waitFor(
+    async () => {
+      const offset = await page.evaluate(() => {
+        const line = document.querySelector('.editor-host .cm-jump-target');
+        const scroller = document.querySelector('.editor-host .cm-scroller');
+        if (!line || !scroller) return null;
+        const lr = line.getBoundingClientRect();
+        const sr = scroller.getBoundingClientRect();
+        return Math.abs(lr.top + lr.height / 2 - (sr.top + sr.height / 2));
+      });
+      return typeof offset === 'number' && offset < 120 ? offset : null;
+    },
+    { label: 'jumped line scrolled near the centre of the editor' }
+  );
+  assert.ok(jumpOffset < 120, `jumped line is centred (${Math.round(jumpOffset)}px off)`);
+  const mathHeading = page.locator('.preview-inner .prose h2', { hasText: 'A little math' });
+  await mathHeading.scrollIntoViewIfNeeded();
+  await mathHeading.dblclick();
+  await waitFor(
+    async () =>
+      (await page.locator('.editor-host .cm-jump-target').first().innerText().catch(() => '')) === '## A little math',
+    { label: 'heading jump highlight in editor' }
+  );
+  await page.locator('.preview-inner .prose .code-block', { hasText: 'git push' }).locator('pre').dblclick();
+  await waitFor(
+    async () =>
+      (await page.locator('.editor-host .cm-jump-target').first().innerText().catch(() => '')) === '```bash',
+    { label: 'code block jump highlight in editor' }
+  );
+  await screenshot(page, '02a-preview-jump');
+  log('double-clicking preview blocks jumps the editor to their Markdown source');
+
   // Create today's entry.
   await page.locator('.new-entry-btn').click();
   await waitFor(() => fs.existsSync(todayFile), { label: 'today file created' });
@@ -292,6 +342,74 @@ try {
   assert.equal(await page.locator('.pane-editor').count(), 1);
   assert.equal(await page.locator('.pane-preview').count(), 1);
   log('view mode switching works');
+
+  // Split view: drag the middle divider to resize; double-click resets; keyboard nudges.
+  const handle = page.locator('.split-handle');
+  const beforeEditor = await page.locator('.pane-editor').boundingBox();
+  const handleBox = await handle.boundingBox();
+  assert.ok(handleBox && handleBox.width >= 8, 'split divider sits between the panes');
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 140);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 140, handleBox.y + 150, { steps: 10 });
+  await page.mouse.up();
+  await waitFor(
+    async () => (await page.locator('.pane-editor').boundingBox()).width > beforeEditor.width + 110,
+    { label: 'editor pane widened by drag' }
+  );
+  const afterEditor = await page.locator('.pane-editor').boundingBox();
+  const afterPreview = await page.locator('.pane-preview').boundingBox();
+  assert.ok(
+    Math.abs(afterEditor.width - (beforeEditor.width + 140)) <= 14,
+    `drag follows the pointer (${Math.round(afterEditor.width - beforeEditor.width)}px for a 140px drag)`
+  );
+  const ratio = await waitFor(
+    async () => {
+      const stored = await page.evaluate(() => parseFloat(localStorage.getItem('daily-split-ratio') || '0'));
+      return stored > 0.55 && stored <= 0.75 ? stored : null;
+    },
+    { label: 'split ratio persisted after drag' }
+  );
+  assert.equal(await handle.getAttribute('aria-valuenow'), String(Math.round(ratio * 100)));
+  assert.equal(await page.evaluate(() => document.body.classList.contains('is-resizing')), false);
+  await screenshot(page, '04a-split-resized');
+  await handle.dblclick();
+  await waitFor(async () => (await handle.getAttribute('aria-valuenow')) === '50', { label: 'divider reset to 50/50' });
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await handle.getAttribute('aria-valuenow'), '48');
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.equal(await handle.getAttribute('aria-valuenow'), '58');
+  await page.keyboard.press('Enter');
+  await waitFor(async () => (await handle.getAttribute('aria-valuenow')) === '50', { label: 'divider reset from keyboard' });
+  log('split divider drags, resets on double-click and steps with arrow keys');
+
+  // Collapse the editor pane: the preview fills the workspace; Show editor brings it back.
+  await page.locator('.pane-editor .pane-bar-btn').click();
+  await waitFor(() => page.locator('.pane-editor').count().then((n) => n === 0), { label: 'editor pane collapsed' });
+  assert.equal(await page.locator('.split-handle').count(), 0);
+  const fullPreview = await page.locator('.pane-preview').boundingBox();
+  assert.ok(fullPreview.width > afterPreview.width + 150, 'collapsed preview takes the full width');
+  assert.equal(await page.getByRole('button', { name: 'Preview', exact: true }).getAttribute('aria-pressed'), 'true');
+  await screenshot(page, '04b-editor-collapsed');
+  // Double-clicking in Preview view brings the editor back and jumps to the block.
+  await page.locator('.preview-inner .prose h2', { hasText: 'Small note' }).dblclick();
+  await waitFor(() => page.locator('.pane-editor').count().then((n) => n === 1), {
+    label: 'editor restored by preview double-click',
+  });
+  await waitFor(
+    async () =>
+      (await page.locator('.editor-host .cm-jump-target').first().innerText().catch(() => '')) === '## Small note',
+    { label: 'pending jump highlight after restore' }
+  );
+  await page.locator('.pane-editor .pane-bar-btn').click();
+  await waitFor(() => page.locator('.pane-editor').count().then((n) => n === 0), { label: 'editor collapsed again' });
+  const showEditor = page.locator('.pane-preview .pane-bar-btn');
+  assert.equal((await showEditor.innerText()).trim(), 'Show editor');
+  await showEditor.click();
+  await waitFor(() => page.locator('.pane-editor').count().then((n) => n === 1), { label: 'editor expanded again' });
+  assert.equal(await page.locator('.pane-preview .pane-bar-btn').count(), 0);
+  assert.equal(await page.locator('.split-handle').count(), 1);
+  log('editor pane collapses to preview and expands from Show editor or a preview double-click');
 
   // Switching posts flushes pending edits first.
   await page.locator('.cm-content').click();
@@ -494,11 +612,17 @@ try {
   assert.ok(['发布', '已发布'].includes(await page.locator('.upload-btn span').innerText()));
   assert.equal(await page.getByRole('button', { name: '加粗 (⌘B)' }).count(), 1);
   assert.equal(await page.locator('.pane-foot-hint').innerText(), '粘贴或拖入图片即可插入');
+  assert.equal(await page.locator('.pane-editor .pane-bar-btn').getAttribute('title'), '收起编辑栏');
+  assert.equal(await page.locator('.split-handle').getAttribute('aria-label'), '拖动调整宽度 · 双击恢复对半');
   await page.locator('.post-item', { hasText: 'A Year of Journaling in Markdown' }).click();
   await page.waitForSelector('.preview-inner .prose .code-block');
   await waitFor(async () => (await page.locator('.preview-inner .pv-title').innerText()) === 'A Year of Journaling in Markdown');
   assert.equal(await page.locator('.preview-inner .prose .callout-title').first().innerText(), '提示');
   assert.equal(await page.locator('.preview-inner .prose .code-copy').first().innerText(), '复制');
+  assert.equal(
+    await page.locator('.preview-inner .prose').getAttribute('title'),
+    '双击任意段落，跳到左侧对应的 Markdown 源码'
+  );
   assert.match(await page.locator('.preview-inner .pv-meta').innerText(), /分钟阅读/);
   assert.match(await page.locator('.preview-inner .pv-meta').innerText(), /\d+ 字/);
   assert.match(await page.locator('.pv-stamp-meta').innerText(), /2026年12月/);

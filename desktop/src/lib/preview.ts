@@ -15,5 +15,7 @@ export function resolvePreviewImage(src: string): string {
 }
 
 export function renderPreviewMarkdown(markdown: string, lang = 'en'): string {
-  return renderMarkdown(markdown, { imageResolver: resolvePreviewImage, lang }).html;
+  // sourceLines adds data-source-line / data-source-end-line to block elements so
+  // double-clicking the preview can jump to the matching Markdown source.
+  return renderMarkdown(markdown, { imageResolver: resolvePreviewImage, lang, sourceLines: true }).html;
 }

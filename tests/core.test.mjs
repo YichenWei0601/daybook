@@ -319,6 +319,55 @@ test('plain text, excerpts and search index strip math delimiters', () => {
   assert.match(excerpt(String.raw`$$\frac{a}{b}$$ is a fraction.`), /^frac a b is a fraction\.$/);
 });
 
+test('sourceLines option annotates blocks with their 1-based Markdown lines', () => {
+  const source = [
+    'First paragraph',
+    'continues here.',
+    '',
+    '## Heading',
+    '',
+    '> [!TIP]',
+    '> Callout body.',
+    '',
+    '- item one',
+    '- item two',
+    '',
+    '| A | B |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '',
+    '```js',
+    'const a = 1;',
+    '```',
+    '',
+    '$$',
+    'x = 1',
+    '$$',
+  ].join('\n');
+  const { html } = renderMarkdown(source, { sourceLines: true });
+  assert.match(html, /<p data-source-line="1" data-source-end-line="2">First paragraph/);
+  assert.match(html, /<h2 id="heading" data-source-line="4" data-source-end-line="4">Heading<\/h2>/);
+  assert.match(html, /<blockquote class="callout callout-tip" data-source-line="6" data-source-end-line="7">/);
+  assert.match(html, /<p data-source-line="6" data-source-end-line="7">Callout body\.<\/p>/);
+  assert.match(html, /<li data-source-line="9" data-source-end-line="9">item one<\/li>/);
+  assert.match(html, /<li data-source-line="10" data-source-end-line="11">item two<\/li>/);
+  assert.match(html, /<table data-source-line="12" data-source-end-line="14">/);
+  assert.match(html, /<div class="code-block" data-lang="js" data-source-line="16" data-source-end-line="18">/);
+  assert.match(html, /<div class="math math-block" data-source-line="20" data-source-end-line="22">/);
+
+  // Every start line exists in the source, and the first one is the paragraph's first line.
+  const lines = source.split('\n');
+  for (const match of html.matchAll(/data-source-line="(\d+)"/g)) {
+    const n = Number(match[1]);
+    assert.ok(n >= 1 && n <= lines.length, `line ${n} is inside the document`);
+    assert.ok(lines[n - 1].trim().length > 0, `line ${n} is not blank`);
+  }
+  assert.equal(lines[0], 'First paragraph');
+
+  // Nothing editor-specific leaks into the normal render used by the website and feeds.
+  assert.doesNotMatch(renderMarkdown(source).html, /data-source-line/);
+});
+
 test('buildRoutes renders base-aware links, feeds, search, tags and drafts', () => {
   const contentDir = makeContentDir();
   const result = buildRoutes({

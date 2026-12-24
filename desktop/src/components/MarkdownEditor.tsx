@@ -1,13 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state';
 import { appT } from '@daily/core/i18n';
 import type { Lang } from '../../shared/types';
 import {
+  Decoration,
   EditorView,
   drawSelection,
   dropCursor,
   keymap,
   placeholder,
+  type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -37,6 +39,8 @@ export interface MarkdownEditorHandle {
   getValue(): string;
   format(action: FormatAction): void;
   insertImages(paths: string[]): void;
+  /** Move the caret to a 1-based source line, centre it and flash the block briefly. */
+  revealLine(line: number, endLine?: number): void;
 }
 
 interface MarkdownEditorProps {
@@ -82,6 +86,29 @@ const markdownHighlight = HighlightStyle.define([
   { tag: t.contentSeparator, color: 'var(--line-strong)' },
   { tag: [t.processingInstruction, t.meta, t.labelName], color: 'var(--ink-faint)' },
 ]);
+
+// Temporary highlight used when the preview jumps to a source block.
+const jumpHighlightEffect = StateEffect.define<{ fromLine: number; toLine: number } | null>();
+
+const jumpHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const effect of tr.effects) {
+      if (!effect.is(jumpHighlightEffect)) continue;
+      if (!effect.value) return Decoration.none;
+      const doc = tr.state.doc;
+      const from = Math.min(Math.max(1, effect.value.fromLine), doc.lines);
+      const to = Math.min(Math.max(from, effect.value.toLine), doc.lines);
+      const ranges = [];
+      for (let n = from; n <= to; n += 1) {
+        ranges.push(Decoration.line({ class: 'cm-jump-target' }).range(doc.line(n).from));
+      }
+      return Decoration.set(ranges, true);
+    }
+    return deco.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 const editorTheme = EditorView.theme(
   {
@@ -299,6 +326,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   function MarkdownEditor({ initialDoc, lang, onChange, onImageFile }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const onChangeRef = useRef(onChange);
     const onImageFileRef = useRef(onImageFile);
     const initialDocRef = useRef(initialDoc);
@@ -342,6 +370,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             codeLanguages: languages,
           }),
           editorTheme,
+          jumpHighlightField,
           placeholderSlot.of(placeholder(appT(langRef.current, 'editor.placeholder'))),
           keymap.of([
             { key: 'Mod-b', run: (view) => { runFormat(view, 'bold', langRef.current); return true; } },
@@ -406,6 +435,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       const view = new EditorView({ state, parent: hostRef.current });
       viewRef.current = view;
       return () => {
+        if (flashTimerRef.current) {
+          clearTimeout(flashTimerRef.current);
+          flashTimerRef.current = null;
+        }
         view.destroy();
         viewRef.current = null;
       };
@@ -425,6 +458,28 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         },
         insertImages(paths: string[]) {
           if (viewRef.current) insertImagePaths(viewRef.current, paths, langRef.current);
+        },
+        revealLine(line: number, endLine?: number) {
+          const view = viewRef.current;
+          if (!view) return;
+          const doc = view.state.doc;
+          const fromNumber = Math.min(Math.max(1, Math.trunc(line) || 1), doc.lines);
+          const requestedEnd = Math.trunc(endLine ?? fromNumber) || fromNumber;
+          const toNumber = Math.min(Math.max(fromNumber, requestedEnd), doc.lines);
+          const from = doc.line(fromNumber);
+          view.dispatch({
+            selection: { anchor: from.from },
+            effects: [
+              EditorView.scrollIntoView(from.from, { y: 'center' }),
+              jumpHighlightEffect.of({ fromLine: fromNumber, toLine: toNumber }),
+            ],
+          });
+          view.focus();
+          if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+          flashTimerRef.current = setTimeout(() => {
+            flashTimerRef.current = null;
+            viewRef.current?.dispatch({ effects: jumpHighlightEffect.of(null) });
+          }, 1500);
         },
       }),
       []

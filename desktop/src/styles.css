@@ -1061,6 +1061,74 @@ input[type="search"]::-webkit-search-decoration {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* Split view: editor | draggable divider | preview. The inline style on the grid
+   sets the ratio (persisted in localStorage); these are the fallback columns. */
+.editor-grid.mode-split {
+  grid-template-columns: minmax(0, 1fr) 11px minmax(0, 1fr);
+}
+
+.mode-split .pane-preview {
+  border-left: 0;
+}
+
+.split-handle {
+  position: relative;
+  z-index: 5;
+  min-width: 0;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.split-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  transition: width 0.15s ease, background-color 0.15s ease;
+}
+
+.split-handle-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.split-handle:hover::before,
+.split-handle:focus-visible::before,
+.split-handle.is-dragging::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.split-handle:hover .split-handle-grip,
+.split-handle:focus-visible .split-handle-grip,
+.split-handle.is-dragging .split-handle-grip {
+  opacity: 1;
+}
+
+body.is-resizing,
+body.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing .pane {
+  pointer-events: none;
+}
+
 .pane {
   position: relative;
   display: flex;
@@ -1095,6 +1163,42 @@ input[type="search"]::-webkit-search-decoration {
 
 .pane-editor .pane-bar {
   padding-left: 10px;
+}
+
+.pane-bar-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pane-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.13s ease, color 0.13s ease;
+}
+
+.pane-bar-btn:hover {
+  background: var(--paper-soft);
+  color: var(--ink);
+}
+
+.pane-bar-btn-labeled {
+  padding: 0 8px 0 6px;
 }
 
 .format-toolbar {
@@ -1175,6 +1279,22 @@ input[type="search"]::-webkit-search-decoration {
   height: 100%;
 }
 
+/* Momentary highlight on the source lines a preview double-click jumped to. */
+.editor-host .cm-line.cm-jump-target {
+  border-radius: 3px;
+  animation: jump-flash 1.5s ease-out;
+}
+
+@keyframes jump-flash {
+  0%,
+  55% {
+    background-color: var(--accent-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
 .pane-foot {
   display: flex;
   align-items: center;
@@ -1188,11 +1308,22 @@ input[type="search"]::-webkit-search-decoration {
   font-size: 9.5px;
   letter-spacing: 0.04em;
   color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.pane-foot > span {
+  flex-shrink: 0;
 }
 
 .pane-foot-hint {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-left: auto;
   opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
 }
 
 /* ---------- Preview document ---------- */
