@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { GitBranch, PanelLeftClose, PenLine, Search, Settings, X } from 'lucide-react';
-import type { GitState, PostMeta, SiteConfig } from '../../shared/types';
+import { GitBranch, PanelLeftClose, PenLine, Plus, Search, Settings, X, Zap } from 'lucide-react';
+import type { GitState, PostMeta, SidebarTab, SiteConfig } from '../../shared/types';
 import { dateParts, displayTitle, formatMonthYear, groupByMonth, todayString } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
 
@@ -9,10 +9,14 @@ interface SidebarProps {
   posts: PostMeta[];
   git: GitState;
   activeSlug: string | null;
+  tab: SidebarTab;
+  onTabChange: (tab: SidebarTab) => void;
   search: string;
   onSearchChange: (value: string) => void;
   onSelect: (slug: string) => void;
   onNewToday: () => void;
+  onNewAnother: () => void;
+  onNewThought: () => void;
   onOpenSettings: () => void;
   onToggle: () => void;
 }
@@ -35,28 +39,37 @@ export function Sidebar({
   posts,
   git,
   activeSlug,
+  tab,
+  onTabChange,
   search,
   onSearchChange,
   onSelect,
   onNewToday,
+  onNewAnother,
+  onNewThought,
   onOpenSettings,
   onToggle,
 }: SidebarProps) {
   const { lang, t, tp } = usePrefs();
   const todaySlug = todayString();
-  const todayExists = posts.some((post) => post.slug === todaySlug);
   const summary = gitSummary(git, t);
+
+  const entries = useMemo(() => posts.filter((post) => post.kind !== 'thought'), [posts]);
+  const thoughts = useMemo(() => posts.filter((post) => post.kind === 'thought'), [posts]);
+  const todayExists = entries.some((post) => post.slug === todaySlug);
+  const visible = tab === 'thoughts' ? thoughts : entries;
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return posts;
-    return posts.filter((post) => {
-      const haystack = [post.displayTitle, post.title, post.excerpt, ...post.tags].join(' ').toLowerCase();
+    if (!query) return visible;
+    return visible.filter((post) => {
+      const haystack = [post.displayTitle, post.title, post.excerpt, post.time, ...post.tags].join(' ').toLowerCase();
       return haystack.includes(query);
     });
-  }, [posts, search]);
+  }, [visible, search]);
 
   const groups = useMemo(() => groupByMonth(filtered, lang), [filtered, lang]);
+  const searching = search.trim().length > 0;
 
   return (
     <aside className="sidebar">
@@ -64,7 +77,7 @@ export function Sidebar({
         <div className="sidebar-brand">
           <span className="sidebar-brand-name">{config.title || 'Daybook'}</span>
           <div className="sidebar-brand-tools">
-            <span className="sidebar-brand-count">{tp('counts.entries', posts.length)}</span>
+            <span className="sidebar-brand-count">{tp('counts.entries', entries.length)}</span>
             <button
               type="button"
               className="sidebar-collapse-btn"
@@ -79,10 +92,32 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-actions">
-        <button type="button" className="new-entry-btn" onClick={onNewToday}>
-          <PenLine size={15} strokeWidth={1.8} />
-          <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
-          <kbd>⌘N</kbd>
+        <div className="new-entry-row">
+          <button type="button" className="new-entry-btn" onClick={onNewToday}>
+            <PenLine size={15} strokeWidth={1.8} />
+            <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
+            <kbd>⌘N</kbd>
+          </button>
+          <button
+            type="button"
+            className="new-entry-extra"
+            onClick={onNewAnother}
+            title={t('sidebar.anotherEntryTitle')}
+            aria-label={t('sidebar.anotherEntry')}
+          >
+            <Plus size={16} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className="new-thought-btn"
+          onClick={onNewThought}
+          title={t('sidebar.newThoughtTitle')}
+          aria-label={t('sidebar.newThought')}
+        >
+          <Zap size={15} strokeWidth={1.8} />
+          <span>{t('sidebar.newThought')}</span>
+          <kbd>⌘⇧N</kbd>
         </button>
         <label className="sidebar-search">
           <Search size={14} aria-hidden="true" />
@@ -90,9 +125,9 @@ export function Sidebar({
             type="search"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder={t('sidebar.searchPlaceholder')}
+            placeholder={tab === 'thoughts' ? t('sidebar.searchThoughtsPlaceholder') : t('sidebar.searchPlaceholder')}
             spellCheck={false}
-            aria-label={t('sidebar.searchAria')}
+            aria-label={tab === 'thoughts' ? t('sidebar.searchThoughtsAria') : t('sidebar.searchAria')}
           />
           {search ? (
             <button
@@ -105,20 +140,47 @@ export function Sidebar({
             </button>
           ) : null}
         </label>
+        <div className="sidebar-tabs" role="tablist" aria-label={t('sidebar.tabsAria')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'entries'}
+            className={`sidebar-tab${tab === 'entries' ? ' is-active' : ''}`}
+            onClick={() => onTabChange('entries')}
+          >
+            <span>{t('sidebar.tabEntries')}</span>
+            <span className="sidebar-tab-count">{entries.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'thoughts'}
+            className={`sidebar-tab${tab === 'thoughts' ? ' is-active' : ''}`}
+            onClick={() => onTabChange('thoughts')}
+          >
+            <span>{t('sidebar.tabThoughts')}</span>
+            <span className="sidebar-tab-count">{thoughts.length}</span>
+          </button>
+        </div>
       </div>
 
       <div className="sidebar-list">
         {groups.length === 0 ? (
           <div className="sidebar-empty">
-            {posts.length === 0 ? (
-              <>
-                <p>{t('sidebar.noEntries')}</p>
-                <span>{t('sidebar.noEntriesHint')}</span>
-              </>
-            ) : (
+            {searching ? (
               <>
                 <p>{t('sidebar.noMatches')}</p>
                 <span>{t('sidebar.noMatchesHint')}</span>
+              </>
+            ) : tab === 'thoughts' ? (
+              <>
+                <p>{t('sidebar.noThoughts')}</p>
+                <span>{t('sidebar.noThoughtsHint')}</span>
+              </>
+            ) : (
+              <>
+                <p>{t('sidebar.noEntries')}</p>
+                <span>{t('sidebar.noEntriesHint')}</span>
               </>
             )}
           </div>
@@ -142,11 +204,12 @@ export function Sidebar({
                   {group.posts.map((post) => {
                     const parts = dateParts(post.date, lang);
                     const active = post.slug === activeSlug;
+                    const isThought = post.kind === 'thought';
                     return (
                       <button
                         key={post.slug}
                         type="button"
-                        className={`post-item${active ? ' is-active' : ''}`}
+                        className={`post-item${isThought ? ' post-item-thought' : ''}${active ? ' is-active' : ''}`}
                         onClick={() => onSelect(post.slug)}
                         aria-current={active ? 'true' : undefined}
                       >
@@ -156,7 +219,11 @@ export function Sidebar({
                         </span>
                         <span className="post-item-main">
                           <span className="post-item-title-row">
-                            <span className="post-item-title">{displayTitle(post, lang)}</span>
+                            {isThought ? (
+                              <span className="post-item-time">{post.time || '--:--'}</span>
+                            ) : (
+                              <span className="post-item-title">{displayTitle(post, lang)}</span>
+                            )}
                             {post.draft ? <span className="mini-draft">{t('doc.draft')}</span> : null}
                           </span>
                           <span className="post-item-excerpt">{post.excerpt || t('sidebar.noContent')}</span>

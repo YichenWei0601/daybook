@@ -9,5 +9,6 @@ export {
   pathUrl,
   postUrl,
   tagUrl,
+  thoughtUrl,
 } from './site.js';
 export { startPreviewServer } from './server.js';

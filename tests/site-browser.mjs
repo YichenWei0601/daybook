@@ -122,6 +122,10 @@ try {
   assert.ok(layout.scrollWidth <= layout.width, 'no horizontal overflow on home');
   assert.equal(layout.entryCount, 5);
   assert.match(layout.title, /Daybook/);
+  assert.equal(await page.locator('.rail-thoughts .rail-thought').count(), 3, 'latest thoughts in the home rail (local preview includes the draft)');
+  assert.match(await page.locator('.rail-thought').first().innerText(), /draft thought/i);
+  assert.match(await page.locator('.rail-thought-draft').first().innerText(), /draft/i);
+  assert.equal(await page.locator('.rail-thought', { hasText: 'kettle is still warm' }).count(), 1);
   await shot(page, '01-home-light', { fullPage: true });
   assert.equal(layout.heroTitle, 'Notes on ordinary days.');
   console.log('• desktop home renders:', layout.heroTitle);
@@ -182,6 +186,7 @@ try {
   assert.match(zhHeroDate, /第 \d+ 天 \/ 共 365 天/);
   const zhStats = await page.locator('.hero-stats').innerText();
   assert.match(zhStats, /5 篇/);
+  assert.match(zhStats, /4 条随想/);
   assert.match(zhStats, /8 个标签/);
   assert.match(zhStats, /更新于 \d{4}年\d{1,2}月\d{1,2}日/);
   assert.match(await page.locator('.entry-read').first().innerText(), /\d+ 分钟阅读/);
@@ -221,6 +226,23 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh', 'language persists after reload');
   assert.match(await page.locator('.post-back').innerText(), /返回归档/);
 
+  // Chinese thoughts stream page.
+  await page.goto(`${baseUrl}thoughts/`);
+  await page.waitForSelector('.thought-item');
+  assert.equal(await page.locator('.page-title').innerText(), '随想');
+  assert.match(await page.locator('.thought-month-name').first().innerText(), /2026年12月/);
+  assert.match(await page.locator('.page-count').innerText(), /4\s*条随想/);
+  assert.equal(await page.locator('.thought-item').count(), 4);
+  assert.match(await page.locator('.thought-item').first().innerText(), /11:05/);
+  assert.match(await page.locator('.thought-item').first().innerText(), /草稿/);
+  assert.match(await page.locator('.thought-item').nth(1).innerText(), /21:30/);
+  assert.equal(await page.locator('.thought-permalink').first().innerText(), '链接');
+  assert.match(await page.locator('#site-nav a', { hasText: '随想' }).getAttribute('href'), /\/thoughts\/$/);
+  await page.waitForTimeout(250);
+  await shot(page, '04c-thoughts-zh', { fullPage: true });
+  await page.goto(`${baseUrl}posts/2026-12-18/`);
+  await page.waitForSelector('.post-title');
+
   // Back to English for the remaining checks.
   await page.locator('[data-pref-toggle]').click();
   await page.locator('[data-lang-choice="en"]').click();
@@ -257,6 +279,23 @@ try {
   await page.waitForSelector('#search-dialog[open]');
   await page.keyboard.press('Escape');
   await waitFor(async () => (await page.locator('#search-dialog[open]').count()) === 0, { label: 'search closed with escape' });
+
+  // Search finds thoughts too, tags them as such and opens the permalink.
+  await page.locator('.search-trigger').click();
+  await page.waitForSelector('#search-dialog[open]');
+  await page.locator('#search-input').fill('kettle');
+  await waitFor(async () => (await page.locator('.search-result').count()) >= 1, { label: 'thought search results' });
+  assert.equal(await page.locator('.search-result-kind').first().innerText().then((text) => text.toLowerCase()), 'thought');
+  assert.match(await page.locator('.search-result-title').first().innerText(), /kettle/i);
+  assert.match(await page.locator('.search-result-date').first().innerText(), /Dec 19, 2026 · 21:30/);
+  await page.waitForTimeout(200);
+  await shot(page, '03b-search-thought');
+  await page.locator('#search-input').press('Enter');
+  await page.waitForURL(/\/thoughts\/2026-12-19-2130\/$/);
+  await page.waitForSelector('.post.post-thought .prose');
+  console.log('• search finds thoughts, marks them as Thought and opens their permalink');
+  await page.goto(`${baseUrl}posts/2026-12-18/`);
+  await page.waitForSelector('.post-title');
 
   // Post page: TOC, copy code, reading progress, mobile TOC structure.
   // Math (KaTeX) is pre-rendered for all four delimiter styles and its fonts load.
@@ -334,6 +373,67 @@ try {
   await shot(page, '06-404');
   console.log('• archive, tags, about and 404 pages work');
 
+  // Thoughts: stream page (the local preview shows the draft, marked), permalink pages, tags.
+  await page.goto(`${baseUrl}thoughts/`);
+  await page.waitForSelector('.thought-item');
+  assert.equal(await page.locator('.thought-item').count(), 4, 'local preview lists every thought');
+  const draftThought = page.locator('.thought-item', { hasText: 'draft thought' });
+  assert.equal(await draftThought.count(), 1);
+  assert.equal(await draftThought.locator('.badge-draft').innerText().then((text) => text.toLowerCase()), 'draft');
+  const kettleThought = page.locator('.thought-item', { hasText: 'kettle is still warm' });
+  assert.match(await kettleThought.innerText(), /21:30/);
+  assert.equal(await page.locator('.thought-month').count(), 1, 'thoughts grouped by month');
+  const thoughtsLayout = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  assert.ok(thoughtsLayout.sw <= thoughtsLayout.w, 'no horizontal overflow on thoughts page');
+  await page.waitForTimeout(650);
+  await shot(page, '05b-thoughts-light', { fullPage: true });
+  await kettleThought.locator('.thought-permalink').click();
+  await page.waitForURL(/\/thoughts\/2026-12-19-2130\/$/);
+  await page.waitForSelector('.post.post-thought .prose');
+  assert.match(await page.locator('.post-kicker').innerText(), /thought/i);
+  assert.match(await page.locator('.post-kicker').innerText(), /21:30/);
+  assert.match(await page.locator('.post-body').innerText(), /kettle is still warm/i);
+  assert.equal(await page.locator('.post-toc').count(), 0);
+  assert.equal(await page.locator('.reading-progress').count(), 0);
+  await page.waitForTimeout(650);
+  await shot(page, '05c-thought-light', { fullPage: true });
+  await page.locator('.post-nav .post-nav-item.prev').click();
+  await page.waitForURL(/\/thoughts\/2026-12-19-0845\/$/);
+  await page.waitForSelector('.post.post-thought .prose');
+  assert.match(await page.locator('.post-body').innerText(), /keeps coming back/i);
+  assert.match(await page.locator('.post-kicker').innerText(), /08:45/);
+  // A draft thought is marked in local preview and hidden from the built site (checked in unit tests).
+  await page.goto(`${baseUrl}thoughts/2026-12-20-1105/`);
+  await page.waitForSelector('.post.post-thought .prose');
+  assert.match(await page.locator('.draft-banner').innerText(), /draft · this thought is not yet on the public site\./i);
+  // A tag page lists both blog entries and thoughts.
+  await page.goto(`${baseUrl}tags/life/`);
+  await page.waitForSelector('.thought-item');
+  assert.equal(await page.locator('.entry-row').count(), 3);
+  assert.equal(await page.locator('.thought-item').count(), 2);
+  assert.match(await page.locator('.tag-detail-desc').innerText(), /5 pieces, newest first/);
+  assert.match(await page.locator('.tag-thoughts').innerText(), /kettle is still warm/i);
+  await page.waitForTimeout(650);
+  await shot(page, '05d-tag-mixed', { fullPage: true });
+  console.log('• thoughts: stream, permalinks, adjacent navigation, drafts and mixed tag pages work');
+
+  // Dark thoughts screenshots.
+  await page.goto(`${baseUrl}thoughts/`);
+  await page.waitForSelector('.thought-item');
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-theme-choice="dark"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { label: 'dark thoughts theme' });
+  await page.waitForTimeout(650);
+  await shot(page, '05e-thoughts-dark', { fullPage: true });
+  await page.goto(`${baseUrl}thoughts/2026-12-19-2130/`);
+  await page.waitForSelector('.post.post-thought .prose');
+  await page.waitForTimeout(700);
+  await shot(page, '05f-thought-dark', { fullPage: true });
+  await page.locator('[data-pref-toggle]').click();
+  await page.locator('[data-theme-choice="light"]').click();
+  await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', { label: 'light theme after thoughts' });
+  await page.locator('[data-pref-toggle]').click();
+
   // Mobile layout.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(baseUrl);
@@ -373,6 +473,12 @@ try {
   assert.equal(await page.locator('.toc-mobile').isVisible(), true);
   assert.equal(await page.locator('.post-toc').isVisible(), false);
   await shot(page, '08-mobile-post', { fullPage: true });
+  await page.goto(`${baseUrl}thoughts/`);
+  await page.waitForSelector('.thought-item');
+  await page.waitForTimeout(650);
+  const mobileThoughts = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  assert.ok(mobileThoughts.sw <= mobileThoughts.w, `no horizontal overflow on mobile thoughts (${mobileThoughts.sw} vs ${mobileThoughts.w})`);
+  await shot(page, '08b-mobile-thoughts', { fullPage: true });
   console.log('• mobile layout, menu navigation and mobile TOC work without overflow');
 
   assert.deepEqual(errors, [], 'no console or page errors');

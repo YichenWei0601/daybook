@@ -51,13 +51,22 @@ if (fs.existsSync(imagesSource)) {
 // Tell GitHub Pages not to run Jekyll over the build output.
 fs.writeFileSync(path.join(outDir, '.nojekyll'), '', 'utf8');
 
-const drafts = fs
-  .readdirSync(path.join(contentDir, 'posts'))
-  .filter((name) => name.endsWith('.md')).length - result.posts.length;
+const countMarkdown = (dir) => {
+  try {
+    return fs.readdirSync(dir).filter((name) => name.endsWith('.md')).length;
+  } catch {
+    return 0;
+  }
+};
+const thoughts = result.thoughts || [];
+const drafts =
+  countMarkdown(path.join(contentDir, 'posts')) -
+  result.posts.length +
+  (countMarkdown(path.join(contentDir, 'thoughts')) - thoughts.length);
 
 console.log(`✓ Site built → ${path.relative(root, outDir)}`);
 console.log(
-  `  ${pageCount} pages · ${result.posts.length} ${result.posts.length === 1 ? 'entry' : 'entries'} · ${result.tags.length} ${result.tags.length === 1 ? 'tag' : 'tags'}`
+  `  ${pageCount} pages · ${result.posts.length} ${result.posts.length === 1 ? 'entry' : 'entries'} · ${thoughts.length} ${thoughts.length === 1 ? 'thought' : 'thoughts'} · ${result.tags.length} ${result.tags.length === 1 ? 'tag' : 'tags'}`
 );
 console.log(`  Base path ${base}${origin ? ` · site ${origin}${base}` : ''}`);
 if (drafts > 0) console.log(`  Skipped ${drafts} ${drafts === 1 ? 'draft' : 'drafts'} (draft: true)`);

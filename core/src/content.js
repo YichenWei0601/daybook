@@ -7,9 +7,11 @@ import {
   dateParts,
   formatMonthDay,
   normalizeDateValue,
+  normalizeTimeValue,
   pad2,
   toDateString,
   todayString,
+  toTimeString,
 } from './dates.js';
 
 export * from './dates.js';
@@ -17,6 +19,8 @@ export * from './dates.js';
 const KNOWN_META_KEYS = new Set([
   'title',
   'date',
+  'time',
+  'kind',
   'tags',
   'mood',
   'weather',
@@ -101,9 +105,11 @@ function buildMeta({ data, slug, date, body, stat, parseError = null }) {
   }
   const stats = textStats(body);
   const meta = {
+    kind: 'post',
     slug,
     title: String(data.title ?? '').trim(),
     date,
+    time: '',
     tags,
     mood: String(data.mood ?? '').trim(),
     weather: String(data.weather ?? '').trim(),
@@ -294,4 +300,234 @@ export function createDailyPost(contentDir, date = todayString(), options = {}) 
   const body = options.body || dailyTemplateBody(options.lang);
   const post = savePost(contentDir, { slug, meta, body });
   return { created: true, post };
+}
+
+/**
+ * Start an additional blog entry on the same day: `YYYY-MM-DD-2`, `YYYY-MM-DD-3`, …
+ * @param {string} contentDir
+ * @param {string} [date]
+ * @param {{body?: string, lang?: string}} [options]
+ */
+export function createAnotherPost(contentDir, date = todayString(), options = {}) {
+  const safeDate = dateParts(date) ? date : todayString();
+  let slug = '';
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${safeDate}-${n}`;
+    if (!postExists(contentDir, candidate)) {
+      slug = candidate;
+      break;
+    }
+  }
+  if (!slug) throw new Error('Too many entries for this day');
+  const meta = {
+    title: '',
+    date: safeDate,
+    tags: [],
+    mood: '',
+    weather: '',
+    location: '',
+    draft: false,
+    cover: '',
+    extra: {},
+  };
+  const body = options.body || dailyTemplateBody(options.lang);
+  const post = savePost(contentDir, { slug, meta, body });
+  return { created: true, post };
+}
+
+/* ---------- Thoughts (short, timestamped notes) ---------- */
+
+const THOUGHT_TIME_IN_SLUG = /^\d{4}-\d{2}-\d{2}-(\d{2})(\d{2})(?:-\d+)?$/;
+
+export function thoughtFilePath(contentDir, slug) {
+  if (!isValidSlug(slug)) throw new Error('Invalid thought slug');
+  return path.join(contentDir, 'thoughts', `${slug}.md`);
+}
+
+function timeFromThoughtSlug(slug) {
+  const match = THOUGHT_TIME_IN_SLUG.exec(String(slug || ''));
+  return match ? normalizeTimeValue(`${match[1]}:${match[2]}`) : '';
+}
+
+function buildThoughtMeta({ data, slug, date, time, body, stat, parseError = null }) {
+  const tags = normalizeTags(data.tags);
+  const extra = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (!KNOWN_META_KEYS.has(key) && value !== undefined) extra[key] = value;
+  }
+  const stats = textStats(body);
+  const title = String(data.title ?? '').trim();
+  const meta = {
+    kind: 'thought',
+    slug,
+    title,
+    displayTitle: title || excerpt(body, 72) || `${formatMonthDay(date)}${time ? ` ${time}` : ''}`,
+    date,
+    time,
+    tags,
+    mood: '',
+    weather: '',
+    location: '',
+    draft: data.draft === true || data.draft === 'true',
+    cover: '',
+    extra,
+    excerpt: excerpt(body),
+    wordCount: stats.wordCount,
+    readingTime: stats.readingTime,
+    mtimeMs: Math.round(stat.mtimeMs),
+    updatedAt: new Date(stat.mtimeMs).toISOString(),
+    parseError: parseError || null,
+  };
+  return meta;
+}
+
+function readThoughtFile(filePath, slug) {
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const stat = fs.statSync(filePath);
+  const parsed = parseFrontmatter(raw);
+  const inferredDate = /^\d{4}-\d{2}-\d{2}/.test(slug)
+    ? slug.slice(0, 10)
+    : toDateString(new Date(stat.mtimeMs));
+  const fallbackDate = dateParts(inferredDate) ? inferredDate : toDateString(new Date(stat.mtimeMs));
+  const date = normalizeDateValue(parsed.data.date, fallbackDate);
+  const time =
+    normalizeTimeValue(parsed.data.time) || timeFromThoughtSlug(slug) || toTimeString(new Date(stat.mtimeMs));
+  const body = parsed.body.replace(/^\n+/, '');
+  const meta = buildThoughtMeta({
+    data: parsed.data,
+    slug,
+    date,
+    time,
+    body,
+    stat,
+    parseError: parsed.error,
+  });
+  return { meta, body };
+}
+
+export function loadThought(contentDir, slug) {
+  const filePath = thoughtFilePath(contentDir, slug);
+  const { meta, body } = readThoughtFile(filePath, slug);
+  return { ...meta, body };
+}
+
+export function thoughtExists(contentDir, slug) {
+  try {
+    return fs.statSync(thoughtFilePath(contentDir, slug)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Load thoughts sorted newest first (by date, then clock time, then file edit time).
+ * @param {string} contentDir
+ * @param {{includeDrafts?: boolean}} [options]
+ */
+export function loadThoughts(contentDir, options = {}) {
+  const includeDrafts = options.includeDrafts !== false;
+  const thoughtsDir = path.join(contentDir, 'thoughts');
+  let names = [];
+  try {
+    names = fs.readdirSync(thoughtsDir);
+  } catch {
+    return [];
+  }
+  const thoughts = [];
+  for (const name of names) {
+    if (!name.endsWith('.md') || name.startsWith('.')) continue;
+    const slug = name.slice(0, -3);
+    if (!isValidSlug(slug)) continue;
+    try {
+      const { meta } = readThoughtFile(path.join(thoughtsDir, name), slug);
+      if (!includeDrafts && meta.draft) continue;
+      thoughts.push(meta);
+    } catch {
+      // Skip unreadable files rather than breaking the whole site.
+    }
+  }
+  thoughts.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    if (a.time !== b.time) return a.time < b.time ? 1 : -1;
+    if (a.mtimeMs !== b.mtimeMs) return b.mtimeMs - a.mtimeMs;
+    return a.slug < b.slug ? 1 : -1;
+  });
+  return thoughts;
+}
+
+/** Newest first across both blog entries and thoughts. */
+export function compareEntries(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+  const at = a.time || '';
+  const bt = b.time || '';
+  if (at !== bt) return at < bt ? 1 : -1;
+  if (a.mtimeMs !== b.mtimeMs) return b.mtimeMs - a.mtimeMs;
+  return a.slug < b.slug ? 1 : -1;
+}
+
+/** Blog entries and thoughts together, newest first. */
+export function loadEntries(contentDir, options = {}) {
+  return [...loadPosts(contentDir, options), ...loadThoughts(contentDir, options)].sort(compareEntries);
+}
+
+export function serializeThought(meta, body) {
+  const data = {};
+  const title = String(meta?.title ?? '').trim();
+  if (title) data.title = title;
+  data.date = normalizeDateValue(meta?.date, todayString());
+  data.time = normalizeTimeValue(meta?.time, '12:00');
+  const tags = normalizeTags(meta?.tags);
+  if (tags.length) data.tags = tags;
+  if (meta?.draft) data.draft = true;
+  const extra = meta?.extra && typeof meta.extra === 'object' ? meta.extra : {};
+  for (const [key, value] of Object.entries(extra)) {
+    if (KNOWN_META_KEYS.has(key) || value === undefined) continue;
+    data[key] = value;
+  }
+  const yamlText = YAML.stringify(data, { lineWidth: 0 }).trimEnd();
+  const cleanBody = String(body ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\n+/, '')
+    .trimEnd();
+  return `---\n${yamlText}\n---\n\n${cleanBody}${cleanBody ? '\n' : ''}`;
+}
+
+export function saveThought(contentDir, { slug, meta, body }) {
+  const filePath = thoughtFilePath(contentDir, slug);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const nextMeta = { ...meta, kind: 'thought', slug, date: normalizeDateValue(meta?.date, todayString()) };
+  const serialized = serializeThought(nextMeta, body);
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmpPath, serialized, 'utf8');
+  fs.renameSync(tmpPath, filePath);
+  return loadThought(contentDir, slug);
+}
+
+export function deleteThought(contentDir, slug) {
+  fs.unlinkSync(thoughtFilePath(contentDir, slug));
+}
+
+/**
+ * Create a timestamped thought: `content/thoughts/YYYY-MM-DD-HHmm.md`.
+ * @param {string} contentDir
+ * @param {{now?: Date, date?: string, time?: string, title?: string, body?: string, tags?: string[]|string, draft?: boolean}} [options]
+ */
+export function createThought(contentDir, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date();
+  const date = options.date && dateParts(String(options.date)) ? String(options.date) : toDateString(now);
+  const time = normalizeTimeValue(options.time) || toTimeString(now);
+  const baseSlug = `${date}-${time.replace(':', '')}`;
+  let slug = baseSlug;
+  for (let n = 2; thoughtExists(contentDir, slug) && n < 1000; n += 1) {
+    slug = `${baseSlug}-${n}`;
+  }
+  const meta = {
+    title: String(options.title ?? '').trim(),
+    date,
+    time,
+    tags: normalizeTags(options.tags),
+    draft: options.draft === true,
+  };
+  const thought = saveThought(contentDir, { slug, meta, body: String(options.body ?? '') });
+  return { created: true, post: thought };
 }

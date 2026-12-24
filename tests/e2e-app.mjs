@@ -244,7 +244,7 @@ try {
   await page.locator('.new-entry-btn').click();
   await waitFor(() => fs.existsSync(todayFile), { label: 'today file created' });
   await waitFor(async () => (await page.locator('#doc-title-input').inputValue()) === '', { label: 'new post loaded' });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'doc-title-input');
+  await waitFor(() => page.evaluate(() => document.activeElement?.id === 'doc-title-input'), { label: 'new post title focused' });
   const newFileInitial = fs.readFileSync(todayFile, 'utf8');
   assert.match(newFileInitial, /^---\ntitle: ""\ndate: \d{4}-\d{2}-\d{2}/);
   await screenshot(page, '03-new-today');
@@ -606,6 +606,162 @@ try {
   assert.equal((await fetch(`${baseUrl}/posts/${today}/`)).status, 404);
   log('delete moves file to trash and opens next entry:', await page.locator('#doc-title-input').inputValue());
 
+  // Thoughts: short timestamped notes live beside blog entries in their own tab.
+  const thoughtsDir = path.join(repo, 'content', 'thoughts');
+  const fixtureThoughts = new Set(fs.readdirSync(thoughtsDir));
+  assert.equal(fixtureThoughts.size, 4, 'four sample thoughts');
+  assert.deepEqual(await page.locator('.sidebar-tab span:first-child').allInnerTexts(), ['Entries', 'Thoughts']);
+  assert.deepEqual(await page.locator('.sidebar-tab-count').allInnerTexts(), ['5', '4']);
+  assert.match(await page.locator('.sidebar-tab.is-active').innerText(), /Entries/);
+  assert.equal(await page.locator('.new-thought-btn span').innerText(), 'New thought');
+  assert.equal(await page.locator('.new-entry-extra').getAttribute('aria-label'), 'Another entry today');
+  assert.equal(await page.locator('.post-item-thought').count(), 0, 'entries tab lists only blog posts');
+  await page.locator('.sidebar-tab', { hasText: 'Thoughts' }).click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 4), { label: 'thoughts tab list' });
+  assert.equal(await page.locator('.post-item-thought').count(), 4);
+  assert.match(await page.locator('.post-item').first().innerText(), /11:05/, 'thought rows show their clock time');
+  assert.equal(await page.locator('.post-item').first().locator('.mini-draft').count(), 1, 'draft thought is flagged');
+  assert.equal(await page.locator('.sidebar-search input').getAttribute('placeholder'), 'Search thoughts');
+  await page.locator('.sidebar-search input').fill('kettle');
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 1), { label: 'thought search filter' });
+  assert.match(await page.locator('.post-item').innerText(), /kettle is still warm/i);
+  await page.locator('.search-clear').click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 4), { label: 'thought search cleared' });
+  await page.locator('.sidebar-tab', { hasText: 'Entries' }).click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 5), { label: 'entries tab list' });
+  log('sidebar splits entries and thoughts into tabs with their own counts and search');
+
+  // New thought: quick capture with no title, weather or mood fields.
+  await page.locator('.new-thought-btn').click();
+  await waitFor(() => fs.readdirSync(thoughtsDir).length === 5, { label: 'new thought file created' });
+  const firstThoughtFile = fs.readdirSync(thoughtsDir).find((name) => !fixtureThoughts.has(name));
+  const firstThoughtSlug = firstThoughtFile.replace(/\.md$/, '');
+  const firstThoughtTime = `${firstThoughtSlug.slice(11, 13)}:${firstThoughtSlug.slice(13, 15)}`;
+  assert.match(firstThoughtFile, new RegExp(`^${today}-\\d{4}\\.md$`), 'thought file is named date-HHmm');
+  await page.waitForSelector('.doc-head-thought');
+  assert.equal(await page.locator('#doc-title-input').count(), 0, 'thoughts have no title field');
+  assert.equal(
+    await page.locator('.doc-head-thought .meta-weather, .doc-head-thought .meta-mood, .doc-head-thought .meta-location').count(),
+    0,
+    'thoughts skip weather, mood and place'
+  );
+  assert.match(await page.locator('.thought-kind').innerText(), /thought/i);
+  assert.equal(await page.locator('.thought-kind .thought-time').innerText(), firstThoughtTime);
+  assert.match(await page.locator('.topbar-date').innerText(), new RegExp(`·\\s*${firstThoughtTime}`));
+  await waitFor(() => page.locator('.sidebar-tab.is-active').innerText().then((text) => text.includes('Thoughts')), { label: 'sidebar switches to thoughts' });
+  await waitFor(() => page.locator('.sidebar-tab-count').nth(1).innerText().then((text) => text === '5'), { label: 'thought count updated' });
+  assert.equal(await page.locator('.post-item.is-active .post-item-time').innerText(), firstThoughtTime);
+  await waitFor(
+    () => page.locator('.toast').innerText().then((text) => text.includes('New thought created')).catch(() => false),
+    { label: 'new thought toast' }
+  );
+  await waitFor(() => page.locator('.editor-host .cm-placeholder').count().then((n) => n === 1), { label: 'thought placeholder' });
+  assert.equal(await page.locator('.editor-host .cm-placeholder').innerText(), 'What’s on your mind? Jot it down…');
+  await waitFor(() => page.evaluate(() => Boolean(document.activeElement?.closest('.editor-host'))), { label: 'thought editor focused' });
+  await page.keyboard.insertText('A quick thought about **small things** and $x^2$.');
+  const firstThoughtPath = path.join(thoughtsDir, firstThoughtFile);
+  await waitForFileContains(firstThoughtPath, 'A quick thought about **small things**');
+  const firstThoughtSaved = fs.readFileSync(firstThoughtPath, 'utf8');
+  assert.match(
+    firstThoughtSaved,
+    new RegExp(`^---\\ndate: ${today}\\ntime: ${firstThoughtTime}\\n---\\n\\nA quick thought`),
+    'thought frontmatter keeps date and clock time'
+  );
+  await waitFor(() => page.locator('.preview-inner .prose strong', { hasText: 'small things' }).count().then((n) => n === 1), { label: 'thought preview' });
+  assert.equal(await page.locator('.preview-inner .pv-head-thought').count(), 1);
+  assert.equal(await page.locator('.preview-inner .pv-title').count(), 0);
+  assert.match(await page.locator('.preview-inner .pv-kind').innerText(), /thought/i);
+  assert.equal(await page.locator('.preview-inner .pv-time').innerText(), firstThoughtTime);
+  assert.equal(await page.locator('.preview-inner .prose .katex').count(), 1, 'math renders inside thoughts');
+  // Tags work on thoughts too.
+  await page.locator('.doc-head-thought .tag-input input').fill('Quick');
+  await page.locator('.doc-head-thought .tag-input input').press('Enter');
+  await waitForFileContains(firstThoughtPath, '- Quick');
+  assert.match(fs.readFileSync(firstThoughtPath, 'utf8'), /tags:\n\s+- Quick/);
+  await waitFor(() => page.locator('.preview-inner .pv-tag', { hasText: '#Quick' }).count().then((n) => n === 1), { label: 'thought tag in preview' });
+  await page.waitForTimeout(150);
+  await screenshot(page, '07b-thought');
+  log('new thought opens a title-less quick editor with clock time, autosave, tags and live preview');
+
+  // ⌘⇧N starts another thought; the second one gets a -2 suffix when it shares the minute.
+  await page.locator('.topbar-date').click();
+  await page.keyboard.press('Meta+Shift+N');
+  await waitFor(() => fs.readdirSync(thoughtsDir).length === 6, { label: 'second thought created by shortcut' });
+  const secondThoughtFile = fs.readdirSync(thoughtsDir).find((name) => !fixtureThoughts.has(name) && name !== firstThoughtFile);
+  const secondThoughtSlug = secondThoughtFile.replace(/\.md$/, '');
+  const secondThoughtTime = `${secondThoughtSlug.slice(11, 13)}:${secondThoughtSlug.slice(13, 15)}`;
+  assert.match(secondThoughtFile, new RegExp(`^${today}-\\d{4}(?:-\\d+)?\\.md$`), 'second thought slug');
+  assert.notEqual(secondThoughtSlug, firstThoughtSlug);
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 6), { label: 'second thought listed' });
+  await waitFor(async () => (await page.locator('.thought-kind .thought-time').innerText()) === secondThoughtTime, { label: 'second thought loaded' });
+  assert.equal(await page.locator('.post-item').count(), 6);
+  assert.equal(await page.locator('.post-item.is-active .post-item-time').innerText(), secondThoughtTime);
+  assert.match(await page.locator('.post-item.is-active').innerText(), /No content yet/);
+  log(`⌘⇧N creates another thought (${secondThoughtFile})`);
+
+  // Open the first thought from the list; Local preview uses its /thoughts/ permalink.
+  await page.locator('.post-item', { hasText: 'A quick thought' }).click();
+  await waitFor(() => page.locator('.preview-inner .prose strong', { hasText: 'small things' }).count().then((n) => n === 1), { label: 'first thought reloaded' });
+  assert.equal(await page.locator('.thought-kind .thought-time').innerText(), firstThoughtTime);
+  await page.getByRole('button', { name: 'Local preview', exact: true }).click();
+  const thoughtUrl = await waitFor(async () => {
+    const urls = await app.evaluate(() => globalThis.__opened);
+    return urls.find((url) => url.includes(`/thoughts/${firstThoughtSlug}/`)) || null;
+  }, { label: 'thought local preview URL opened' });
+  assert.equal(thoughtUrl, `${baseUrl}/thoughts/${firstThoughtSlug}/`);
+  const thoughtHtml = await (await fetch(thoughtUrl)).text();
+  assert.match(thoughtHtml, /post-thought/);
+  assert.match(thoughtHtml, /<strong>small things<\/strong>/);
+  assert.match(thoughtHtml, new RegExp(firstThoughtTime));
+  const thoughtsIndexHtml = await (await fetch(`${baseUrl}/thoughts/`)).text();
+  assert.match(thoughtsIndexHtml, /A quick thought about/);
+  assert.match(thoughtsIndexHtml, /kettle is still warm/);
+  log('thought local preview opens', thoughtUrl, 'and the /thoughts/ stream lists notes');
+
+  // "+" beside Write today's entry adds a second blog entry for the same day (-2 slug).
+  await page.locator('.new-entry-extra').click();
+  const secondPostFile = path.join(repo, 'content', 'posts', `${today}-2.md`);
+  await waitFor(() => fs.existsSync(secondPostFile), { label: 'second post for today created' });
+  await waitFor(async () => (await page.locator('#doc-title-input').inputValue()) === '', { label: 'second post loaded' });
+  assert.equal(await page.locator('.doc-head-thought').count(), 0);
+  await waitFor(() => page.evaluate(() => document.activeElement?.id === 'doc-title-input'), { label: 'second post title focused' });
+  await waitFor(() => page.locator('.sidebar-tab.is-active').innerText().then((text) => text.includes('Entries')), { label: 'sidebar switches back to entries' });
+  await waitFor(() => page.locator('.sidebar-tab-count').nth(0).innerText().then((text) => text === '6'), { label: 'entries count updated' });
+  assert.match(await page.locator('.sidebar-brand-count').innerText(), /^6 entries$/i);
+  await waitFor(
+    () => page.locator('.toast').innerText().then((text) => text.includes('Another entry for today created')).catch(() => false),
+    { label: 'another entry toast' }
+  );
+  await screenshot(page, '07c-another-entry');
+  // Remove the extra entry again so the journal stays at five sample posts.
+  await page.locator('.doc-delete-btn').click();
+  await page.waitForSelector('.modal-card .btn-danger');
+  await page.locator('.modal-card .btn-danger').click();
+  await waitFor(() => !fs.existsSync(secondPostFile), { timeout: 15000, label: 'extra post moved to trash' });
+  await waitFor(() => page.locator('#doc-title-input').inputValue().then((value) => Boolean(value)), { label: 'post reopened after deleting extra entry' });
+  await waitFor(() => page.locator('.sidebar-tab-count').nth(0).innerText().then((text) => text === '5'), { label: 'entries count back to five' });
+  log('+ creates another entry for today (posts/YYYY-MM-DD-2.md) and deleting it returns to the previous entry');
+
+  // Delete the empty shortcut thought: it is trashed from content/thoughts and the next thought opens.
+  await page.locator('.sidebar-tab', { hasText: 'Thoughts' }).click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 6), { label: 'thoughts tab after extra post' });
+  await page.locator('.post-item', { hasText: 'No content yet' }).click();
+  await waitFor(() => page.locator('.post-item.is-active').innerText().then((text) => text.includes('No content yet')), { label: 'second thought reloaded' });
+  await waitFor(() => page.locator('.editor-host .cm-placeholder').count().then((n) => n === 1), { label: 'empty thought placeholder' });
+  await page.locator('.doc-delete-btn').click();
+  await page.waitForSelector('.modal-card .btn-danger');
+  await page.locator('.modal-card .btn-danger').click();
+  await waitFor(() => !fs.existsSync(path.join(thoughtsDir, secondThoughtFile)), { timeout: 15000, label: 'thought moved to trash' });
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 5), { label: 'thought list after delete' });
+  assert.equal(await page.locator('.doc-head-thought').count(), 1, 'next thought opens after deleting a thought');
+  assert.equal(await page.locator('#doc-title-input').count(), 0);
+  await waitFor(() => page.locator('.preview-inner .prose strong', { hasText: 'small things' }).count().then((n) => n === 1), { label: 'first thought opened after delete' });
+  assert.match(await page.locator('.post-item.is-active').innerText(), /A quick thought/);
+  assert.equal((await fetch(`${baseUrl}/thoughts/${secondThoughtSlug}/`)).status, 404);
+  log('deleting a thought trashes content/thoughts/<slug>.md and opens the next thought');
+  await page.locator('.sidebar-tab', { hasText: 'Entries' }).click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 5), { label: 'entries tab restored' });
+
   // Appearance & language: dark theme and Chinese UI apply instantly and persist.
   const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.locator('.sidebar-settings-btn').click();
@@ -643,6 +799,26 @@ try {
   );
   await page.locator('.modal-close').click();
   await waitFor(() => page.locator('.modal-card').count().then((n) => n === 0));
+
+  // Thought controls are translated too: tabs, quick capture, editor header and preview.
+  assert.deepEqual(await page.locator('.sidebar-tab span:first-child').allInnerTexts(), ['日志', '随想']);
+  assert.deepEqual(await page.locator('.sidebar-tab-count').allInnerTexts(), ['5', '5']);
+  assert.equal(await page.locator('.new-thought-btn span').innerText(), '记一条随想');
+  assert.equal(await page.locator('.new-entry-extra').getAttribute('aria-label'), '再写一篇');
+  await page.locator('.sidebar-tab', { hasText: '随想' }).click();
+  await waitFor(() => page.locator('.post-item-thought').count().then((n) => n === 5), { label: 'Chinese thoughts tab' });
+  await page.locator('.post-item-thought', { hasText: 'kettle' }).click();
+  await waitFor(async () => (await page.locator('.thought-kind .thought-time').innerText().catch(() => '')) === '21:30', { label: 'kettle thought opened in Chinese UI' });
+  assert.equal(await page.locator('.doc-head-thought').count(), 1);
+  assert.match(await page.locator('.thought-kind').innerText(), /随想/);
+  assert.match(await page.locator('.preview-inner .pv-kind').innerText(), /随想/);
+  await waitFor(() => page.locator('.preview-inner .prose').innerText().then((text) => /kettle/i.test(text)), { label: 'kettle thought preview in Chinese UI' });
+  assert.equal(await page.locator('.sidebar-tab.is-active span:first-child').innerText(), '随想');
+  await page.waitForTimeout(200);
+  await screenshot(page, '06b1-thought-zh-dark');
+  await page.locator('.sidebar-tab', { hasText: '日志' }).click();
+  await waitFor(() => page.locator('.post-item').count().then((n) => n === 5), { label: 'Chinese entries tab' });
+  log('thought tabs, quick capture and preview are translated');
 
   // Main UI, preview and Markdown output are Chinese while entry content is untouched.
   assert.deepEqual(await page.locator('.view-switch button').allInnerTexts(), ['分屏', '写作', '预览']);
@@ -700,6 +876,9 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '0');
   assert.equal(await page.locator('.new-entry-btn span').innerText(), '写今天的文章');
   assert.equal(await page.locator('.sidebar-brand-count').innerText(), '5 篇');
+  assert.deepEqual(await page.locator('.sidebar-tab span:first-child').allInnerTexts(), ['日志', '随想']);
+  assert.equal(await page.locator('.sidebar-tab.is-active span:first-child').innerText(), '日志');
+  assert.equal(await page.locator('.sidebar-tab-count').nth(1).innerText(), '5');
   log('language, theme and the hidden sidebar persist across app relaunch');
 
   // Site language controls the website's default interface language.
@@ -755,6 +934,8 @@ try {
   await page.locator('.modal-close').click();
   await waitFor(() => page.locator('.modal-card').count().then((n) => n === 0));
   assert.equal(await page.locator('.topbar-ghost span').innerText(), 'Local preview');
+  assert.deepEqual(await page.locator('.sidebar-tab span:first-child').allInnerTexts(), ['Entries', 'Thoughts']);
+  assert.equal(await page.locator('.new-thought-btn span').innerText(), 'New thought');
   log('app and site language switch back to English; theme back to System');
 
   await screenshot(page, '08-final');

@@ -46,6 +46,8 @@ export interface MarkdownEditorHandle {
 interface MarkdownEditorProps {
   initialDoc: string;
   lang: Lang;
+  /** Overrides the default entry placeholder (e.g. for a new thought). */
+  placeholder?: string;
   onChange: (value: string) => void;
   onImageFile: (file: File) => Promise<string | null>;
 }
@@ -323,7 +325,7 @@ export function insertImagePaths(view: EditorView, paths: string[], lang: Lang =
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  function MarkdownEditor({ initialDoc, lang, onChange, onImageFile }, ref) {
+  function MarkdownEditor({ initialDoc, lang, placeholder: placeholderText, onChange, onImageFile }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -332,6 +334,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const initialDocRef = useRef(initialDoc);
     const langRef = useRef(lang);
     langRef.current = lang;
+    const placeholderTextRef = useRef(placeholderText);
+    placeholderTextRef.current = placeholderText;
     const placeholderCompartment = useRef<Compartment | null>(null);
     if (!placeholderCompartment.current) placeholderCompartment.current = new Compartment();
     onChangeRef.current = onChange;
@@ -340,9 +344,11 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     useEffect(() => {
       if (!viewRef.current || !placeholderCompartment.current) return;
       viewRef.current.dispatch({
-        effects: placeholderCompartment.current.reconfigure(placeholder(appT(lang, 'editor.placeholder'))),
+        effects: placeholderCompartment.current.reconfigure(
+          placeholder(placeholderTextRef.current || appT(lang, 'editor.placeholder'))
+        ),
       });
-    }, [lang]);
+    }, [lang, placeholderText]);
 
     useEffect(() => {
       if (!hostRef.current) return undefined;
@@ -371,7 +377,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           }),
           editorTheme,
           jumpHighlightField,
-          placeholderSlot.of(placeholder(appT(langRef.current, 'editor.placeholder'))),
+          placeholderSlot.of(placeholder(placeholderTextRef.current || appT(langRef.current, 'editor.placeholder'))),
           keymap.of([
             { key: 'Mod-b', run: (view) => { runFormat(view, 'bold', langRef.current); return true; } },
             { key: 'Mod-i', run: (view) => { runFormat(view, 'italic', langRef.current); return true; } },

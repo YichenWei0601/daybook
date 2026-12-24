@@ -1,5 +1,8 @@
 export type Lang = 'en' | 'zh';
 export type ThemePref = 'light' | 'dark' | 'system';
+/** Blog entry (`content/posts/`) or short timed thought (`content/thoughts/`). */
+export type PostKind = 'post' | 'thought';
+export type SidebarTab = 'entries' | 'thoughts';
 
 export interface Prefs {
   lang: Lang;
@@ -17,10 +20,13 @@ export interface SiteConfig {
 }
 
 export interface PostMeta {
+  kind: PostKind;
   slug: string;
   title: string;
   displayTitle: string;
   date: string;
+  /** "HH:mm" clock time for thoughts; empty for blog entries. */
+  time: string;
   tags: string[];
   mood: string;
   weather: string;
@@ -41,8 +47,10 @@ export interface PostFull extends PostMeta {
 }
 
 export interface PostDraftMeta {
+  kind: PostKind;
   title: string;
   date: string;
+  time: string;
   tags: string[];
   mood: string;
   weather: string;
@@ -144,13 +152,15 @@ export interface DailyApi {
   openExternal(url: string): Promise<boolean>;
   revealRepo(): Promise<boolean>;
   createToday(): Promise<{ created: boolean; post: PostFull }>;
+  createAnotherPost(): Promise<{ created: boolean; post: PostFull }>;
+  createThought(): Promise<{ created: boolean; post: PostFull }>;
   readPost(slug: string): Promise<PostFull>;
   savePost(payload: SavePostPayload): Promise<SavePostResult>;
-  deletePost(slug: string): Promise<{ ok: boolean }>;
+  deletePost(slug: string, kind?: PostKind): Promise<{ ok: boolean }>;
   saveSiteConfig(patch: Partial<SiteConfig>): Promise<SaveConfigResult>;
   pickImages(): Promise<string[]>;
   saveImageData(payload: { name: string; data: Uint8Array }): Promise<{ path: string }>;
-  openLocal(slug?: string): Promise<{ url: string }>;
+  openLocal(slug?: string, kind?: PostKind): Promise<{ url: string }>;
   openOnline(): Promise<{ ok: boolean; url?: string }>;
   gitStatus(): Promise<GitState>;
   upload(options?: { pullRebase?: boolean }): Promise<UploadResult>;

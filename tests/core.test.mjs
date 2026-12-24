@@ -9,7 +9,9 @@ import {
   appPlural,
   appT,
   buildRoutes,
+  createAnotherPost,
   createDailyPost,
+  createThought,
   dailyTemplateBody,
   dateParts,
   formatDate,
@@ -19,19 +21,27 @@ import {
   formatMonthYearShort,
   formatWeekdayDate,
   getTagSlug,
+  loadEntries,
   loadPost,
   loadPosts,
+  loadThought,
+  loadThoughts,
   normalizeLang,
   normalizeTheme,
+  normalizeTimeValue,
   parseFrontmatter,
   plainText,
   excerpt,
   renderMarkdown,
   savePost,
+  saveThought,
   serializePost,
+  serializeThought,
   sitePlural,
   siteT,
   startPreviewServer,
+  thoughtFilePath,
+  toTimeString,
   writeSiteConfig,
   dayOfYear,
   daysInYear,
@@ -568,6 +578,13 @@ test('static site build honors BASE_PATH, SITE_ORIGIN and SITE_REPO_URL', () => 
   const postHtml = fs.readFileSync(path.join(dist, 'posts', '2026-12-21', 'index.html'), 'utf8');
   assert.match(postHtml, /href="\/daily\/assets\/site\.css\?v=/);
   assert.match(postHtml, /<link rel="canonical" href="https:\/\/user\.github\.io\/daily\/posts\/2026-12-21\/">/);
+  assert.ok(fs.existsSync(path.join(dist, 'thoughts', 'index.html')), 'thoughts stream page is built');
+  assert.ok(fs.existsSync(path.join(dist, 'thoughts', '2026-12-19-2130', 'index.html')), 'thought permalink page is built');
+  assert.equal(fs.existsSync(path.join(dist, 'thoughts', '2026-12-20-1105')), false, 'draft thought is not built');
+  const builtThought = fs.readFileSync(path.join(dist, 'thoughts', '2026-12-19-2130', 'index.html'), 'utf8');
+  assert.match(builtThought, /Kettle|kettle/);
+  assert.match(builtThought, /href="\/daily\/assets\/site\.css\?v=/);
+  assert.match(fs.readFileSync(path.join(dist, 'thoughts', 'index.html'), 'utf8'), /href="\/daily\/thoughts\/2026-12-19-2130\/"/);
   assert.ok(fs.existsSync(path.join(dist, 'assets', 'site.css')));
   assert.ok(fs.existsSync(path.join(dist, 'assets', 'site.js')));
   const builtFont = path.join(dist, 'assets', 'fonts', 'KaTeX_Main-Regular.woff2');
@@ -726,10 +743,17 @@ test('real content directory and sample fixtures parse cleanly; drafts stay out 
   // either way every file in it must parse.
   const contentDir = path.join(projectRoot, 'content');
   assert.equal(fs.existsSync(path.join(contentDir, 'posts')), true, 'content/posts exists even when empty');
+  assert.equal(fs.existsSync(path.join(contentDir, 'thoughts')), true, 'content/thoughts exists even when empty');
   for (const post of loadPosts(contentDir, { includeDrafts: true })) {
     assert.equal(post.parseError, null, `${post.slug} has no frontmatter error`);
     assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(post.date), true);
     assert.ok(post.displayTitle.length > 0);
+  }
+  for (const thought of loadThoughts(contentDir, { includeDrafts: true })) {
+    assert.equal(thought.parseError, null, `${thought.slug} has no frontmatter error`);
+    assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(thought.date), true);
+    assert.equal(/^\d{2}:\d{2}$/.test(thought.time), true);
+    assert.ok(thought.displayTitle.length > 0);
   }
 
   // Sample entries live under tests/fixtures/content and never ship in content/.
@@ -745,6 +769,19 @@ test('real content directory and sample fixtures parse cleanly; drafts stay out 
   }
   const publicPosts = loadPosts(fixtureDir, { includeDrafts: false });
   assert.equal(publicPosts.some((post) => post.draft), false);
+
+  const thoughts = loadThoughts(fixtureDir, { includeDrafts: true });
+  assert.ok(thoughts.length >= 3);
+  for (const thought of thoughts) {
+    assert.equal(thought.parseError, null, `${thought.slug} has no frontmatter error`);
+    assert.equal(thought.kind, 'thought');
+    assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(thought.date), true);
+    assert.equal(/^\d{2}:\d{2}$/.test(thought.time), true);
+    assert.ok(loadThought(fixtureDir, thought.slug).body.length > 0);
+  }
+  const publicThoughts = loadThoughts(fixtureDir, { includeDrafts: false });
+  assert.equal(publicThoughts.some((thought) => thought.draft), false);
+  assert.ok(thoughts.some((thought) => thought.draft), 'fixtures include a draft thought to exercise filtering');
 });
 
 test('a journal with no entries yet renders first-day empty states across the site', () => {
@@ -786,4 +823,232 @@ test('a journal with no entries yet renders first-day empty states across the si
   assert.match(zhHome, /这里还是空的。/);
   assert.match(zhHome, /还没有文章——打开 Daybook，写下第一篇吧。/);
   assert.match(zhHome, /第 356 天 \/ 共 365 天/);
+});
+
+test('time helpers normalize clock values', () => {
+  assert.equal(toTimeString(new Date(2026, 0, 1, 9, 5)), '09:05');
+  assert.equal(normalizeTimeValue('15:30'), '15:30');
+  assert.equal(normalizeTimeValue('9:05'), '09:05');
+  assert.equal(normalizeTimeValue('15:30:00'), '15:30');
+  assert.equal(normalizeTimeValue('1530'), '15:30');
+  assert.equal(normalizeTimeValue('25:00', 'fallback'), 'fallback');
+  assert.equal(normalizeTimeValue('', 'fallback'), 'fallback');
+});
+
+test('thoughts round-trip: timed slugs, clock time, tags, drafts and sorting', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-thought-test-'));
+  fs.mkdirSync(path.join(dir, 'posts'), { recursive: true });
+
+  const first = createThought(dir, {
+    now: new Date(2026, 11, 24, 15, 30),
+    tags: ['Thinking', ' flash '],
+    body: 'First **thought** line.\n',
+  });
+  assert.equal(first.created, true);
+  assert.equal(first.post.kind, 'thought');
+  assert.equal(first.post.slug, '2026-12-24-1530');
+  assert.equal(first.post.date, '2026-12-24');
+  assert.equal(first.post.time, '15:30');
+  assert.deepEqual(first.post.tags, ['Thinking', 'flash']);
+  assert.equal(first.post.displayTitle, 'First thought line.');
+  const raw = fs.readFileSync(thoughtFilePath(dir, '2026-12-24-1530'), 'utf8');
+  assert.match(raw, /^---\n/);
+  assert.match(raw, /date: 2026-12-24/);
+  assert.match(raw, /time: "?15:30"?/);
+  assert.match(raw, /First \*\*thought\*\* line\./);
+  assert.doesNotMatch(raw, /mood:|weather:|location:|tags: \[\]/);
+
+  // A second thought in the same minute gets a numeric suffix.
+  const second = createThought(dir, { now: new Date(2026, 11, 24, 15, 30), body: 'Second thought in the same minute.' });
+  assert.equal(second.post.slug, '2026-12-24-1530-2');
+  assert.equal(second.post.time, '15:30');
+
+  const earlier = createThought(dir, { date: '2026-12-23', time: '8:05', body: 'An earlier thought.' });
+  assert.equal(earlier.post.slug, '2026-12-23-0805');
+  assert.equal(earlier.post.time, '08:05');
+
+  // Hand-written thought: time comes from the slug when frontmatter leaves it out.
+  fs.writeFileSync(path.join(dir, 'thoughts', '2026-12-22-1430.md'), '---\ndate: 2026-12-22\n---\n\nHand-written thought.\n');
+  assert.equal(loadThought(dir, '2026-12-22-1430').time, '14:30');
+  assert.equal(loadThought(dir, '2026-12-22-1430').kind, 'thought');
+
+  // Editing keeps tags/drafts/extra fields through saveThought.
+  const saved = saveThought(dir, {
+    slug: '2026-12-23-0805',
+    meta: {
+      date: '2026-12-23',
+      time: '08:05',
+      tags: ['Life', 'Life', ' ', 'Weather'],
+      draft: true,
+      extra: { pinned: true },
+    },
+    body: 'Edited thought body.',
+  });
+  assert.equal(saved.draft, true);
+  assert.deepEqual(saved.tags, ['Life', 'Weather']);
+  assert.equal(saved.extra.pinned, true);
+  assert.equal(saved.body, 'Edited thought body.\n');
+  const serialized = serializeThought({ date: '2026-12-24', time: '9:05', tags: [] }, 'x');
+  assert.match(serialized, /time: "?09:05"?/);
+  assert.doesNotMatch(serialized, /tags:|draft:/);
+  assert.equal(parseFrontmatter(serialized).error, null);
+
+  const all = loadThoughts(dir, { includeDrafts: true });
+  assert.deepEqual(all.map((t) => t.slug), [
+    '2026-12-24-1530-2',
+    '2026-12-24-1530',
+    '2026-12-23-0805',
+    '2026-12-22-1430',
+  ]);
+  assert.equal(all.every((t) => t.kind === 'thought'), true);
+  assert.equal(all.find((t) => t.slug === '2026-12-23-0805').draft, true);
+  const publicThoughts = loadThoughts(dir, { includeDrafts: false });
+  assert.deepEqual(publicThoughts.map((t) => t.slug), ['2026-12-24-1530-2', '2026-12-24-1530', '2026-12-22-1430']);
+
+  // Blog entries and thoughts share one newest-first list.
+  createDailyPost(dir, '2026-12-24');
+  const entries = loadEntries(dir, { includeDrafts: true });
+  assert.deepEqual(entries.map((e) => `${e.kind}:${e.slug}`), [
+    'thought:2026-12-24-1530-2',
+    'thought:2026-12-24-1530',
+    'post:2026-12-24',
+    'thought:2026-12-23-0805',
+    'thought:2026-12-22-1430',
+  ]);
+  const postMeta = entries.find((e) => e.kind === 'post');
+  assert.equal(postMeta.time, '');
+  assert.equal(postMeta.kind, 'post');
+});
+
+test('createAnotherPost adds -2, -3 entries on the same day alongside the daily entry', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-another-test-'));
+  const first = createDailyPost(dir, '2026-12-24', { lang: 'en' });
+  assert.equal(first.created, true);
+  assert.equal(first.post.slug, '2026-12-24');
+  assert.equal(first.post.kind, 'post');
+  assert.equal(first.post.time, '');
+  assert.equal(createDailyPost(dir, '2026-12-24').created, false, 'today entry is reused, not duplicated');
+
+  const another = createAnotherPost(dir, '2026-12-24', { lang: 'en' });
+  assert.equal(another.created, true);
+  assert.equal(another.post.slug, '2026-12-24-2');
+  assert.equal(another.post.date, '2026-12-24');
+  assert.match(another.post.body, /What happened today/);
+  const third = createAnotherPost(dir, '2026-12-24', { lang: 'zh' });
+  assert.equal(third.post.slug, '2026-12-24-3');
+  assert.match(third.post.body, /今天发生了什么/);
+
+  const slugs = loadPosts(dir, { includeDrafts: true }).map((p) => p.slug);
+  assert.deepEqual(slugs.sort(), ['2026-12-24', '2026-12-24-2', '2026-12-24-3']);
+  assert.equal(loadPosts(dir, { includeDrafts: true }).every((p) => p.kind === 'post' && p.time === ''), true);
+});
+
+test('buildRoutes serves the thoughts stream, permalinks, tags, search, RSS and sitemap', () => {
+  const contentDir = makeContentDir();
+  fs.mkdirSync(path.join(contentDir, 'thoughts'), { recursive: true });
+  fs.writeFileSync(
+    path.join(contentDir, 'thoughts', '2026-12-19-2130.md'),
+    '---\ndate: 2026-12-19\ntime: "21:30"\ntags: [Thinking]\n---\n\nA quiet **thought** with $x^2$.\n'
+  );
+  fs.writeFileSync(
+    path.join(contentDir, 'thoughts', '2026-12-19-0845.md'),
+    '---\ndate: 2026-12-19\ntags: [Life]\n---\n\nMorning thought from the slug time.\n'
+  );
+  fs.writeFileSync(
+    path.join(contentDir, 'thoughts', '2026-12-18-1000.md'),
+    '---\ndate: 2026-12-18\ntime: "10:00"\ntags: [Thinking]\ndraft: true\n---\n\nSecret draft thought.\n'
+  );
+
+  const result = buildRoutes({
+    contentDir,
+    base: '/daily',
+    origin: 'https://user.github.io/',
+    today: '2026-12-22',
+  });
+  const map = new Map(result.routes.map((route) => [route.path, route]));
+  assert.deepEqual(result.thoughts.map((t) => t.slug), ['2026-12-19-2130', '2026-12-19-0845']);
+
+  // Stream page: public thoughts only, grouped, with markdown + KaTeX rendered.
+  assert.ok(map.has('/thoughts/'));
+  assert.ok(map.has('/thoughts/2026-12-19-2130/'));
+  assert.ok(map.has('/thoughts/2026-12-19-0845/'));
+  assert.ok(!map.has('/thoughts/2026-12-18-1000/'), 'draft thought is excluded from the public build');
+  const stream = map.get('/thoughts/').html;
+  assert.match(stream, /<title[^>]*>Thoughts — Test Daybook<\/title>/);
+  assert.match(stream, /href="\/daily\/thoughts\/2026-12-19-2130\/"/);
+  assert.equal((stream.match(/class="thought-item"/g) || []).length, 2);
+  assert.match(stream, /A quiet <strong>thought<\/strong>/);
+  assert.match(stream, /class="katex"/);
+  assert.match(stream, /08:45/);
+  assert.match(stream, /href="\/daily\/tags\/life\/"/);
+  assert.doesNotMatch(stream, /Secret draft thought/);
+  assert.match(stream, /href="\/daily\/thoughts\/"/);
+  assert.match(stream, />Thoughts<\/a>/);
+
+  // Home: thoughts count, recent-thoughts rail and nav link.
+  const home = map.get('/').html;
+  assert.match(home, /2 thoughts/);
+  assert.match(home, /class="rail-block rail-thoughts"/);
+  assert.match(home, /href="\/daily\/thoughts\/2026-12-19-2130\/"/);
+  assert.match(home, /href="\/daily\/thoughts\/"[^>]*>Thoughts<\/a>/);
+  assert.match(home, /A quiet thought with x\^2/);
+  assert.match(home, /href="\/daily\/thoughts\/"><span[^>]*>All thoughts<\/span>/);
+
+  // Single thought permalink page.
+  const single = map.get('/thoughts/2026-12-19-2130/').html;
+  assert.match(single, /<link rel="canonical" href="https:\/\/user\.github\.io\/daily\/thoughts\/2026-12-19-2130\/">/);
+  assert.match(single, /class="post post-thought"/);
+  assert.match(single, /Thought · December 19, 2026 · 21:30|Thought<\/span>[\s\S]*December 19, 2026[\s\S]*21:30/);
+  assert.match(single, /class="katex"/);
+  assert.match(single, /href="\/daily\/thoughts\/2026-12-19-0845\/"/, 'older thought link');
+  assert.match(single, /Back to thoughts →/);
+  assert.match(single, /href="\/daily\/tags\/thinking\/"/);
+
+  // Tag pages gather both entries and thoughts.
+  const tagHtml = map.get('/tags/thinking/').html;
+  assert.match(tagHtml, /class="entry-row"/);
+  assert.match(tagHtml, /class="thought-item"/);
+  assert.match(tagHtml, /A quiet <strong>thought<\/strong>/);
+  assert.match(tagHtml, /2 pieces, newest first\./);
+  assert.doesNotMatch(tagHtml, /Secret draft thought/);
+  assert.equal(result.tags.find((tag) => tag.slug === 'thinking').count, 2);
+
+  // Search index and RSS include thoughts with their kind and clock time.
+  const search = JSON.parse(map.get('/search.json').body);
+  const thoughtHit = search.find((item) => item.url === '/daily/thoughts/2026-12-19-2130/');
+  assert.equal(thoughtHit.kind, 'thought');
+  assert.equal(thoughtHit.time, '21:30');
+  assert.equal(thoughtHit.date, '2026-12-19');
+  assert.match(thoughtHit.content, /A quiet thought/);
+  assert.equal(search.find((item) => item.url === '/daily/posts/2026-12-20/').kind, 'post');
+  assert.equal(search.some((item) => item.url === '/daily/thoughts/2026-12-18-1000/'), false);
+
+  const rss = map.get('/rss.xml').body;
+  assert.match(rss, /<link>https:\/\/user\.github\.io\/daily\/thoughts\/2026-12-19-2130\/<\/link>/);
+  assert.match(rss, /<title>A quiet /);
+  assert.doesNotMatch(rss, /Secret draft thought/);
+
+  const sitemap = map.get('/sitemap.xml').body;
+  assert.match(sitemap, /<loc>https:\/\/user\.github\.io\/daily\/thoughts\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/user\.github\.io\/daily\/thoughts\/2026-12-19-2130\/<\/loc><lastmod>2026-12-19<\/lastmod>/);
+  assert.doesNotMatch(sitemap, /2026-12-18-1000/);
+
+  // Local preview shows drafts; Chinese chrome translates the thoughts pages.
+  const local = new Map(buildRoutes({ contentDir, local: true, today: '2026-12-22' }).routes.map((route) => [route.path, route]));
+  assert.ok(local.has('/thoughts/2026-12-18-1000/'));
+  assert.match(local.get('/thoughts/2026-12-18-1000/').html, /Secret draft thought/);
+  assert.match(local.get('/thoughts/2026-12-18-1000/').html, /Draft · This thought is not yet on the public site\./);
+  assert.match(local.get('/thoughts/').html, /Secret draft thought/);
+
+  writeSiteConfig(contentDir, { lang: 'zh' });
+  const zh = new Map(buildRoutes({ contentDir, base: '/daily', today: '2026-12-22' }).routes.map((route) => [route.path, route]));
+  const zhStream = zh.get('/thoughts/').html;
+  assert.match(zhStream, /<title[^>]*>随想 — Test Daybook<\/title>/);
+  assert.match(zhStream, /href="\/daily\/thoughts\/"[^>]*>随想<\/a>/);
+  assert.match(zhStream, /一闪而过的念头，随手记下。/);
+  assert.match(zhStream, /2 条随想/);
+  assert.match(zh.get('/thoughts/2026-12-19-2130/').html, /随想/);
+  assert.match(zh.get('/thoughts/2026-12-19-2130/').html, /返回随想 →/);
+  assert.match(zh.get('/').html, /2 条随想/);
+  writeSiteConfig(contentDir, { lang: 'en' });
 });

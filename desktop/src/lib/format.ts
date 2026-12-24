@@ -20,16 +20,26 @@ export {
   todayString,
 };
 
-export function displayTitle(meta: { title?: string; date?: string }, lang = 'en'): string {
+export function displayTitle(
+  meta: { title?: string; date?: string; kind?: string; time?: string; excerpt?: string; displayTitle?: string },
+  lang = 'en'
+): string {
   const title = String(meta.title || '').trim();
   if (title) return title;
+  if (meta.kind === 'thought') {
+    const words = String(meta.displayTitle || meta.excerpt || '').trim();
+    if (words) return words;
+    return `${formatMonthDay(meta.date || todayString(), lang)}${meta.time ? ` ${meta.time}` : ''}`;
+  }
   return formatMonthDay(meta.date || todayString(), lang) || 'Untitled';
 }
 
 export function draftMetaFromPost(post: PostFull): PostDraftMeta {
   return {
+    kind: post.kind === 'thought' ? 'thought' : 'post',
     title: post.title || '',
     date: post.date,
+    time: post.time || '',
     tags: [...(post.tags || [])],
     mood: post.mood || '',
     weather: post.weather || '',

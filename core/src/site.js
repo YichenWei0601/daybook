@@ -8,18 +8,21 @@ import {
   formatDate,
   formatMonthDay,
   formatMonthDayYear,
+  formatMonthYear,
   formatMonthYearShort,
   formatWeekdayDate,
   getTagSlug,
   listTags,
   loadPost,
   loadPosts,
+  loadThought,
+  loadThoughts,
   parseFrontmatter,
   todayString,
 } from './content.js';
 import { normalizeBase, normalizeOrigin, readSiteConfig } from './config.js';
 import { normalizeLang, sitePlural, siteT } from './i18n.js';
-import { escapeHtml as esc, plainText, renderMarkdown } from './markdown.js';
+import { escapeHtml as esc, excerpt, plainText, renderMarkdown } from './markdown.js';
 import { katexCss, katexFonts, markdownCss, siteClientJs, siteCss, tokensCss } from './generated-assets.js';
 
 /* ---------- Icons ---------- */
@@ -71,6 +74,10 @@ function postUrl(base, slug) {
   return pathUrl(base, `posts/${encodeURIComponent(slug)}/`);
 }
 
+function thoughtUrl(base, slug) {
+  return pathUrl(base, `thoughts/${encodeURIComponent(slug)}/`);
+}
+
 function tagUrl(base, slug) {
   return pathUrl(base, `tags/${encodeURIComponent(slug)}/`);
 }
@@ -98,7 +105,9 @@ function cdata(value) {
 
 function yearRange(ctx) {
   const currentYear = dateParts(ctx.today)?.year || new Date().getFullYear();
-  const years = ctx.posts.map((post) => dateParts(post.date)?.year).filter(Boolean);
+  const years = [...ctx.posts, ...(ctx.thoughts || [])]
+    .map((post) => dateParts(post.date)?.year)
+    .filter(Boolean);
   const earliest = years.length ? Math.min(...years, currentYear) : currentYear;
   return earliest < currentYear ? `${earliest}–${currentYear}` : `${currentYear}`;
 }
@@ -145,6 +154,13 @@ function postTitle(ctx, post) {
   return formatMonthDay(post.date, ctx.lang) || tt(ctx, 'search.untitled');
 }
 
+/** A thought has no required title: use its first words, then the date. */
+function thoughtTitle(ctx, thought) {
+  if (thought.title) return thought.title;
+  if (thought.excerpt) return excerpt(thought.excerpt, 64);
+  return `${formatMonthDay(thought.date, ctx.lang)}${thought.time ? ` ${thought.time}` : ''}` || tt(ctx, 'search.untitled');
+}
+
 /* ---------- Shared partials ---------- */
 
 function renderPrefMenu(ctx) {
@@ -181,6 +197,7 @@ function renderHeader(ctx, activeNav) {
     <a class="brand" href="${base}" aria-label="${attr(tt(ctx, 'nav.homeLabel', { site: config.title }))}" ${i18n('nav.homeLabel', { site: config.title })} data-i18n-attr="aria-label">${esc(config.title)}</a>
     <nav class="site-nav" id="site-nav" aria-label="${attr(tt(ctx, 'nav.primary'))}" ${i18n('nav.primary')} data-i18n-attr="aria-label">
       <a href="${base}"${active('home')} ${i18n('nav.writing')}>${esc(tt(ctx, 'nav.writing'))}</a>
+      <a href="${base}thoughts/"${active('thoughts')} ${i18n('nav.thoughts')}>${esc(tt(ctx, 'nav.thoughts'))}</a>
       <a href="${base}archive/"${active('archive')} ${i18n('nav.archive')}>${esc(tt(ctx, 'nav.archive'))}</a>
       <a href="${base}tags/"${active('tags')} ${i18n('nav.tags')}>${esc(tt(ctx, 'nav.tags'))}</a>
       ${hasAbout ? `<a href="${base}about/"${active('about')} ${i18n('nav.about')}>${esc(tt(ctx, 'nav.about'))}</a>` : ''}
@@ -221,8 +238,9 @@ function renderSearchDialog(ctx) {
 }
 
 function renderFooter(ctx) {
-  const { config, base, hasAbout, posts } = ctx;
+  const { config, base, hasAbout, posts, thoughts = [] } = ctx;
   const links = [
+    `<a href="${base}thoughts/" ${i18n('nav.thoughts')}>${esc(tt(ctx, 'nav.thoughts'))}</a>`,
     `<a href="${base}archive/" ${i18n('nav.archive')}>${esc(tt(ctx, 'nav.archive'))}</a>`,
     `<a href="${base}tags/" ${i18n('nav.tags')}>${esc(tt(ctx, 'nav.tags'))}</a>`,
     hasAbout ? `<a href="${base}about/" ${i18n('nav.about')}>${esc(tt(ctx, 'nav.about'))}</a>` : '',
@@ -235,6 +253,16 @@ function renderFooter(ctx) {
     .filter(Boolean)
     .join('\n      ');
   const copyrightVars = { year: yearRange(ctx), author: config.author || config.title };
+  const pieceCounts = [
+    posts.length
+      ? `<span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span>`
+      : '',
+    thoughts.length
+      ? `<span ${pl('counts.thought', thoughts.length)}>${esc(tp(ctx, 'counts.thought', thoughts.length))}</span>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return `<footer class="site-footer">
   <div class="wrap footer-inner">
     <div class="footer-brand">
@@ -247,7 +275,7 @@ function renderFooter(ctx) {
   </div>
   <div class="wrap footer-bottom">
     <span ${i18n('footer.copyright', copyrightVars)}>${esc(tt(ctx, 'footer.copyright', copyrightVars))}</span>
-    <span><span ${i18n('footer.written')}>${esc(tt(ctx, 'footer.written'))}</span>${posts.length ? ` · <span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span>` : ''}</span>
+    <span><span ${i18n('footer.written')}>${esc(tt(ctx, 'footer.written'))}</span>${pieceCounts ? ` · ${pieceCounts}` : ''}</span>
   </div>
 </footer>`;
 }
@@ -378,14 +406,211 @@ function renderEntryList(ctx, posts, base) {
     </ol>`;
 }
 
+/* ---------- Thoughts ---------- */
+
+function thoughtBodyHtml(ctx, thought, base) {
+  try {
+    const full = loadThought(ctx.contentDir, thought.slug);
+    const { html } = renderMarkdown(full.body, {
+      assetBase: pathUrl(base, 'images/'),
+      basePath: base,
+      lang: ctx.lang,
+    });
+    return html;
+  } catch {
+    return '';
+  }
+}
+
+function renderThoughtCard(ctx, thought, base) {
+  const parts = dateParts(thought.date, ctx.lang) || { day: '' };
+  const html = thoughtBodyHtml(ctx, thought, base);
+  const permalink = thoughtUrl(base, thought.slug);
+  const tags = thought.tags
+    .map((tag) => `<a class="thought-tag" href="${tagUrl(base, getTagSlug(tag))}">#${esc(tag)}</a>`)
+    .join('\n            ');
+  return `<li class="thought-item">
+        <article class="thought-card">
+          <div class="thought-side">
+            <a class="thought-side-link" href="${permalink}" title="${attr(tt(ctx, 'thoughts.permalink'))}">
+              <span class="thought-day">${parts.day}</span>
+              <time class="thought-month-label" datetime="${attr(thought.date)}" ${dt('monthYearShort')}>${esc(formatMonthYearShort(thought.date, ctx.lang))}</time>
+              ${thought.time ? `<span class="thought-time">${esc(thought.time)}</span>` : ''}
+            </a>
+          </div>
+          <div class="thought-main">
+            ${thought.draft ? `<p class="thought-flag"><span class="badge-draft" ${i18n('entry.draft')}>${esc(tt(ctx, 'entry.draft'))}</span></p>` : ''}
+            <div class="thought-body prose">
+${html}
+            </div>
+            <div class="thought-foot">
+              <div class="thought-tags">
+            ${tags}
+              </div>
+              <a class="thought-permalink" href="${permalink}" aria-label="${attr(tt(ctx, 'thoughts.permalink'))}" title="${attr(tt(ctx, 'thoughts.permalink'))}"><span ${i18n('thoughts.permalink')}>${esc(tt(ctx, 'thoughts.permalink'))}</span>${ICON.arrowRight}</a>
+            </div>
+          </div>
+        </article>
+      </li>`;
+}
+
+function renderThoughtList(ctx, thoughts, base) {
+  return `<ol class="thought-list">
+      ${thoughts.map((thought) => renderThoughtCard(ctx, thought, base)).join('\n      ')}
+    </ol>`;
+}
+
+function renderThoughts(ctx) {
+  const { thoughts, base } = ctx;
+  const groups = [];
+  for (const thought of thoughts) {
+    const key = thought.date.slice(0, 7);
+    let group = groups[groups.length - 1];
+    if (!group || group.key !== key) {
+      group = { key, date: `${key}-01`, thoughts: [] };
+      groups.push(group);
+    }
+    group.thoughts.push(thought);
+  }
+  const months = groups
+    .map((group) => {
+      const monthYear = formatMonthYear(group.date, ctx.lang);
+      return `<section class="thought-month" aria-label="${attr(monthYear)}">
+      <h2 class="thought-month-title">
+        <time class="thought-month-name" data-date="${attr(group.date)}" ${dt('monthYear')}>${esc(monthYear)}</time>
+        <span class="thought-month-count" ${pl('counts.thought', group.thoughts.length)}>${esc(tp(ctx, 'counts.thought', group.thoughts.length))}</span>
+      </h2>
+      ${renderThoughtList(ctx, group.thoughts, base)}
+    </section>`;
+    })
+    .join('\n    ');
+
+  const content = `<div class="wrap thoughts-page">
+  <header class="page-head">
+    <div>
+      <h1 class="page-title" ${i18n('thoughts.title')}>${esc(tt(ctx, 'thoughts.title'))}</h1>
+      <p class="page-desc" ${i18n('thoughts.desc')}>${esc(tt(ctx, 'thoughts.desc'))}</p>
+    </div>
+    <div class="page-count"><strong>${thoughts.length}</strong><span ${pl('counts.thoughtUnit', thoughts.length)}>${esc(tp(ctx, 'counts.thoughtUnit', thoughts.length))}</span></div>
+  </header>
+  ${
+    thoughts.length
+      ? months
+      : `<div class="empty-state"><h2 ${i18n('thoughts.emptyTitle')}>${esc(tt(ctx, 'thoughts.emptyTitle'))}</h2><p ${i18n('thoughts.emptyDesc')}>${esc(tt(ctx, 'thoughts.emptyDesc'))}</p></div>`
+  }
+</div>`;
+
+  return renderLayout(ctx, {
+    titleKey: 'doc.thoughts',
+    descriptionKey: 'thoughts.metaDesc',
+    route: 'thoughts/',
+    content,
+    activeNav: 'thoughts',
+    pageClass: 'page-thoughts',
+  });
+}
+
+function renderThoughtPage(ctx, thought, index) {
+  const { thoughts, base } = ctx;
+  const html = thoughtBodyHtml(ctx, thought, base);
+  const kickerItems = [
+    `<span class="kicker-item thought-kicker" ${i18n('thought.kicker')}>${esc(tt(ctx, 'thought.kicker'))}</span>`,
+    `<time datetime="${attr(thought.date)}" ${dt('date')}>${esc(formatDate(thought.date, ctx.lang))}</time>`,
+    thought.time
+      ? `<span class="kicker-item"><time datetime="${attr(`${thought.date}T${thought.time}`)}">${esc(thought.time)}</time></span>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n            <span class="kicker-sep" aria-hidden="true">·</span>\n            ');
+
+  const older = thoughts[index + 1];
+  const newer = thoughts[index - 1];
+  const postNav = `<nav class="post-nav" aria-label="${attr(tt(ctx, 'thought.navAria'))}" ${i18n('thought.navAria')} data-i18n-attr="aria-label">
+      ${
+        older
+          ? `<a class="post-nav-item prev" href="${thoughtUrl(base, older.slug)}"><span class="post-nav-label" ${i18n('thought.older')}>${esc(tt(ctx, 'thought.older'))}</span><span class="post-nav-title">${esc(thoughtTitle(ctx, older))}</span></a>`
+          : '<span class="post-nav-item is-empty" aria-hidden="true"></span>'
+      }
+      ${
+        newer
+          ? `<a class="post-nav-item next" href="${thoughtUrl(base, newer.slug)}"><span class="post-nav-label" ${i18n('thought.newer')}>${esc(tt(ctx, 'thought.newer'))}</span><span class="post-nav-title">${esc(thoughtTitle(ctx, newer))}</span></a>`
+          : '<span class="post-nav-item is-empty" aria-hidden="true"></span>'
+      }
+    </nav>`;
+
+  const tagsRow = thought.tags.length
+    ? `<div class="post-meta post-meta-thought">
+            <div class="post-tags">
+              ${renderTagChips(thought.tags, base)}
+            </div>
+          </div>`
+    : '';
+
+  const content = `<div class="wrap post-wrap">
+  <div class="post-layout">
+    <div class="post-main">
+      <article class="post post-thought">
+        ${thought.draft ? `<div class="draft-banner" ${i18n('thought.draft')}>${esc(tt(ctx, 'thought.draft'))}</div>` : ''}
+        <header class="post-header">
+          <p class="post-kicker">
+            ${kickerItems}
+          </p>
+          ${thought.title ? `<h1 class="post-title">${esc(thought.title)}</h1>` : ''}
+          ${tagsRow}
+        </header>
+        <div class="post-body prose">
+${html}
+        </div>
+        <footer class="post-end">
+          <span class="post-end-note" ${i18n('post.filed', { date: thought.date })} data-date-format="monthDayYear">${esc(tt(ctx, 'post.filed', { date: formatMonthDayYear(thought.date, ctx.lang) }))}</span>
+          <a class="post-back" href="${base}thoughts/" ${i18n('thought.backToThoughts')}>${esc(tt(ctx, 'thought.backToThoughts'))}</a>
+        </footer>
+      </article>
+      ${postNav}
+    </div>
+  </div>
+</div>`;
+
+  return renderLayout(ctx, {
+    title: thoughtTitle(ctx, thought),
+    description: thought.excerpt || ctx.config.description,
+    route: `thoughts/${thought.slug}/`,
+    content,
+    activeNav: 'thoughts',
+    pageClass: 'page-thought',
+    isPost: true,
+  });
+}
+
 /* ---------- Pages ---------- */
 
 function renderHome(ctx) {
   const { posts, tags, config, base, today } = ctx;
+  const thoughts = ctx.thoughts || [];
   const parts = dateParts(today) || dateParts(todayString());
   const latest = posts[0];
   const doy = dayOfYear(today);
   const totalDays = daysInYear(parts.year);
+
+  const latestDate = [posts[0]?.date, thoughts[0]?.date].filter(Boolean).sort().pop();
+  const statItems = [];
+  if (posts.length) {
+    statItems.push(`<span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span>`);
+  }
+  if (thoughts.length) {
+    statItems.push(`<span ${pl('counts.thought', thoughts.length)}>${esc(tp(ctx, 'counts.thought', thoughts.length))}</span>`);
+  }
+  if (statItems.length) {
+    statItems.push(`<span ${pl('counts.tag', tags.length)}>${esc(tp(ctx, 'counts.tag', tags.length))}</span>`);
+    if (latestDate) {
+      statItems.push(
+        `<span ${i18n('home.updated', { date: latestDate })} data-date-format="monthDayYear">${esc(tt(ctx, 'home.updated', { date: formatMonthDayYear(latestDate, ctx.lang) }))}</span>`
+      );
+    }
+  }
+  const heroStats = statItems.length
+    ? statItems.join('<span class="dot" aria-hidden="true">·</span>')
+    : `<span ${i18n('home.emptyStats')}>${esc(tt(ctx, 'home.emptyStats'))}</span>`;
 
   const hero = `<section class="home-hero wrap">
   <p class="hero-date">
@@ -406,11 +631,7 @@ function renderHome(ctx) {
     </div>
   </div>
   <p class="hero-stats">
-    ${
-      posts.length
-        ? `<span ${pl('counts.entry', posts.length)}>${esc(tp(ctx, 'counts.entry', posts.length))}</span><span class="dot" aria-hidden="true">·</span><span ${pl('counts.tag', tags.length)}>${esc(tp(ctx, 'counts.tag', tags.length))}</span><span class="dot" aria-hidden="true">·</span><span ${i18n('home.updated', { date: latest.date })} data-date-format="monthDayYear">${esc(tt(ctx, 'home.updated', { date: formatMonthDayYear(latest.date, ctx.lang) }))}</span>`
-        : `<span ${i18n('home.emptyStats')}>${esc(tt(ctx, 'home.emptyStats'))}</span>`
-    }
+    ${heroStats}
   </p>
 </section>`;
 
@@ -433,6 +654,26 @@ function renderHome(ctx) {
       </ul>`
     : `<p class="rail-empty" ${i18n('home.noTags')}>${esc(tt(ctx, 'home.noTags'))}</p>`;
 
+  const recentThoughts = thoughts.slice(0, 3);
+  const thoughtsBlock = recentThoughts.length
+    ? `<section class="rail-block rail-thoughts">
+      <h2 class="rail-title" ${i18n('home.thoughts')}>${esc(tt(ctx, 'home.thoughts'))}</h2>
+      <ul class="rail-thought-list">
+        ${recentThoughts
+          .map(
+            (thought) => `<li>
+          <a class="rail-thought" href="${thoughtUrl(base, thought.slug)}">
+            <span class="rail-thought-meta"><span data-date="${attr(thought.date)}" ${dt('monthDay')}>${esc(formatMonthDay(thought.date, ctx.lang))}</span>${thought.time ? `<span class="rail-thought-time">${esc(thought.time)}</span>` : ''}${thought.draft ? `<span class="rail-thought-draft" ${i18n('entry.draft')}>${esc(tt(ctx, 'entry.draft'))}</span>` : ''}</span>
+            <span class="rail-thought-text">${esc(thought.excerpt)}</span>
+          </a>
+        </li>`
+          )
+          .join('\n        ')}
+      </ul>
+      <a class="rail-more" href="${base}thoughts/"><span ${i18n('home.allThoughts')}>${esc(tt(ctx, 'home.allThoughts'))}</span>${ICON.arrowRight}</a>
+    </section>`
+    : '';
+
   const content = `${hero}
 <section class="home-body wrap">
   <div class="logbook">
@@ -443,6 +684,7 @@ function renderHome(ctx) {
     ${logbook}
   </div>
   <aside class="home-rail" aria-label="${attr(tt(ctx, 'home.sidebarAria'))}" ${i18n('home.sidebarAria')} data-i18n-attr="aria-label">
+    ${thoughtsBlock}
     <section class="rail-block">
       <h2 class="rail-title" ${i18n('home.tags')}>${esc(tt(ctx, 'home.tags'))}</h2>
       ${tagIndex}
@@ -570,19 +812,36 @@ function renderTagsIndex(ctx) {
 
 function renderTagDetail(ctx, tag) {
   const { posts, base } = ctx;
+  const thoughts = ctx.thoughts || [];
   const list = posts.filter((post) => post.tags.some((name) => getTagSlug(name) === tag.slug));
+  const thoughtList = thoughts.filter((thought) => thought.tags.some((name) => getTagSlug(name) === tag.slug));
+  const total = list.length + thoughtList.length;
+  const mixed = thoughtList.length > 0;
+  const summary = mixed
+    ? tp(ctx, 'tagDetail.newestMixed', total)
+    : tp(ctx, 'tagDetail.newestFirst', list.length);
+  const thoughtsSection = thoughtList.length
+    ? `<section class="tag-thoughts" aria-label="${attr(tt(ctx, 'thoughts.title'))}">
+    <div class="section-head tag-thoughts-head">
+      <h2 class="section-title" ${i18n('thoughts.title')}>${esc(tt(ctx, 'thoughts.title'))}</h2>
+      <span class="section-note" ${pl('counts.thought', thoughtList.length)}>${esc(tp(ctx, 'counts.thought', thoughtList.length))}</span>
+    </div>
+    ${renderThoughtList(ctx, thoughtList, base)}
+  </section>`
+    : '';
   const content = `<div class="wrap tag-detail">
   <header class="tag-detail-head">
     <a class="back-link" href="${base}tags/">${ICON.arrowLeft}<span ${i18n('tagDetail.back')}>${esc(tt(ctx, 'tagDetail.back'))}</span></a>
     <h1 class="tag-detail-title"><span class="hash">#</span>${esc(tag.name)}</h1>
-    <p class="tag-detail-desc" ${pl('tagDetail.newestFirst', list.length)}>${esc(tp(ctx, 'tagDetail.newestFirst', list.length))}</p>
+    <p class="tag-detail-desc" ${mixed ? `data-i18n-plural="tagDetail.newestMixed" data-i18n-count="${total}"` : pl('tagDetail.newestFirst', list.length)}>${esc(summary)}</p>
   </header>
-  ${renderEntryList(ctx, list, base)}
+  ${list.length ? renderEntryList(ctx, list, base) : ''}
+  ${thoughtsSection}
 </div>`;
 
   return renderLayout(ctx, {
     title: `#${tag.name}`,
-    description: tp(ctx, 'tagDetail.metaDesc', list.length, { tag: tag.name }),
+    description: mixed ? tp(ctx, 'tagDetail.mixedMetaDesc', total, { tag: tag.name }) : tp(ctx, 'tagDetail.metaDesc', list.length, { tag: tag.name }),
     route: `tags/${tag.slug}/`,
     content,
     activeNav: 'tags',
@@ -748,15 +1007,32 @@ function render404(ctx) {
 
 function renderRss(ctx) {
   const { config, posts, base } = ctx;
+  const thoughts = ctx.thoughts || [];
   const origin = ctx.origin || 'https://example.com';
   const siteLink = `${origin}${base}`;
   const rssLink = `${origin}${base}rss.xml`;
-  const items = posts
+  const entries = [
+    ...posts.map((meta) => ({ meta, kind: 'post' })),
+    ...thoughts.map((meta) => ({ meta, kind: 'thought' })),
+  ].sort((a, b) => {
+    if (a.meta.date !== b.meta.date) return a.meta.date < b.meta.date ? 1 : -1;
+    const at = a.meta.time || '';
+    const bt = b.meta.time || '';
+    if (at !== bt) return at < bt ? 1 : -1;
+    return 0;
+  });
+  const items = entries
     .slice(0, 30)
-    .map((meta) => {
-      const post = loadPost(ctx.contentDir, meta.slug);
-      const link = `${origin}${postUrl(base, meta.slug)}`;
-      const { html } = renderMarkdown(post.body, {
+    .map(({ meta, kind }) => {
+      const isThought = kind === 'thought';
+      let body = '';
+      try {
+        body = isThought ? loadThought(ctx.contentDir, meta.slug).body : loadPost(ctx.contentDir, meta.slug).body;
+      } catch {
+        body = '';
+      }
+      const link = `${origin}${isThought ? thoughtUrl(base, meta.slug) : postUrl(base, meta.slug)}`;
+      const { html } = renderMarkdown(body, {
         lang: ctx.lang,
         imageResolver: (src) =>
           src.startsWith('/images/') ? `${origin}${base}images/${src.slice('/images/'.length)}` : src,
@@ -765,9 +1041,11 @@ function renderRss(ctx) {
           return `${origin}${pathUrl(base, href.slice(1))}`;
         },
       });
-      const pubDate = new Date(`${meta.date}T04:00:00Z`).toUTCString();
+      const pubDate = isThought
+        ? new Date(`${meta.date}T${meta.time || '04:00'}:00`).toUTCString()
+        : new Date(`${meta.date}T04:00:00Z`).toUTCString();
       return `<item>
-      <title>${escapeXml(postTitle(ctx, meta))}</title>
+      <title>${escapeXml(isThought ? thoughtTitle(ctx, meta) : postTitle(ctx, meta))}</title>
       <link>${escapeXml(link)}</link>
       <guid isPermaLink="true">${escapeXml(link)}</guid>
       <pubDate>${pubDate}</pubDate>
@@ -791,13 +1069,17 @@ function renderRss(ctx) {
 `;
 }
 
-function renderSitemap(ctx, routes, postBySlug) {
+function renderSitemap(ctx, routes, postBySlug, thoughtBySlug = new Map()) {
   const origin = ctx.origin || 'https://example.com';
   const urls = routes
     .filter((route) => route.path.endsWith('/'))
     .map((route) => {
       const postMatch = /^\/posts\/([^/]+)\/$/.exec(route.path);
-      const lastmod = postMatch ? postBySlug.get(decodeURIComponent(postMatch[1]))?.date : ctx.today;
+      const thoughtMatch = /^\/thoughts\/([^/]+)\/$/.exec(route.path);
+      let lastmod = ctx.today;
+      if (postMatch) lastmod = postBySlug.get(decodeURIComponent(postMatch[1]))?.date;
+      else if (thoughtMatch) lastmod = thoughtBySlug.get(decodeURIComponent(thoughtMatch[1]))?.date;
+      else if (route.path === '/thoughts/') lastmod = (ctx.thoughts || [])[0]?.date || ctx.today;
       return `  <url><loc>${escapeXml(`${origin}${pathUrl(ctx.base, route.path.slice(1))}`)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`;
     });
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -809,17 +1091,31 @@ ${urls.join('\n')}
 
 function renderSearchIndex(ctx) {
   const { posts, base, contentDir } = ctx;
-  const index = posts.map((meta) => {
+  const thoughts = ctx.thoughts || [];
+  const entries = [
+    ...posts.map((meta) => ({ meta, kind: 'post' })),
+    ...thoughts.map((meta) => ({ meta, kind: 'thought' })),
+  ].sort((a, b) => {
+    if (a.meta.date !== b.meta.date) return a.meta.date < b.meta.date ? 1 : -1;
+    const at = a.meta.time || '';
+    const bt = b.meta.time || '';
+    if (at !== bt) return at < bt ? 1 : -1;
+    return 0;
+  });
+  const index = entries.map(({ meta, kind }) => {
+    const isThought = kind === 'thought';
     let body = '';
     try {
-      body = loadPost(contentDir, meta.slug).body;
+      body = isThought ? loadThought(contentDir, meta.slug).body : loadPost(contentDir, meta.slug).body;
     } catch {
       body = '';
     }
     return {
-      title: postTitle(ctx, meta),
-      url: postUrl(base, meta.slug),
+      title: isThought ? thoughtTitle(ctx, meta) : postTitle(ctx, meta),
+      url: isThought ? thoughtUrl(base, meta.slug) : postUrl(base, meta.slug),
       date: meta.date,
+      time: meta.time || '',
+      kind,
       excerpt: meta.excerpt,
       tags: meta.tags,
       content: plainText(body).slice(0, 4000),
@@ -856,12 +1152,14 @@ export function buildRoutes(options = {}) {
   if (options.repoUrl) config.repoUrl = options.repoUrl;
 
   const posts = loadPosts(contentDir, { includeDrafts });
-  const tags = listTags(posts);
+  const thoughts = loadThoughts(contentDir, { includeDrafts });
+  const tags = listTags([...posts, ...thoughts]);
   const about = readAbout(contentDir);
   const ctx = {
     contentDir,
     config,
     posts,
+    thoughts,
     tags,
     about,
     hasAbout: Boolean(about),
@@ -874,6 +1172,7 @@ export function buildRoutes(options = {}) {
 
   const routes = [];
   routes.push({ path: '/', html: renderHome(ctx) });
+  routes.push({ path: '/thoughts/', html: renderThoughts(ctx) });
   routes.push({ path: '/archive/', html: renderArchive(ctx) });
   routes.push({ path: '/tags/', html: renderTagsIndex(ctx) });
   for (const tag of tags) {
@@ -884,9 +1183,13 @@ export function buildRoutes(options = {}) {
     const full = loadPost(contentDir, meta.slug);
     routes.push({ path: `/posts/${meta.slug}/`, html: renderPost(ctx, full, index) });
   });
+  thoughts.forEach((meta, index) => {
+    routes.push({ path: `/thoughts/${meta.slug}/`, html: renderThoughtPage(ctx, meta, index) });
+  });
   routes.push({ path: '/404.html', html: render404(ctx), status: 404 });
 
   const postBySlug = new Map(posts.map((post) => [post.slug, post]));
+  const thoughtBySlug = new Map(thoughts.map((thought) => [thought.slug, thought]));
   routes.push({
     path: '/search.json',
     body: renderSearchIndex(ctx),
@@ -895,7 +1198,7 @@ export function buildRoutes(options = {}) {
   routes.push({ path: '/rss.xml', body: renderRss(ctx), contentType: 'application/rss+xml; charset=utf-8' });
   routes.push({
     path: '/sitemap.xml',
-    body: renderSitemap(ctx, routes, postBySlug),
+    body: renderSitemap(ctx, routes, postBySlug, thoughtBySlug),
     contentType: 'application/xml; charset=utf-8',
   });
   routes.push({
@@ -912,7 +1215,7 @@ export function buildRoutes(options = {}) {
   for (const font of katexFontRoutes()) routes.push(font);
   routes.push({ path: '/favicon.svg', body: faviconSvg(), contentType: 'image/svg+xml; charset=utf-8' });
 
-  return { routes, posts, tags, config, base, origin, local, today, lang: ctx.lang };
+  return { routes, posts, thoughts, tags, config, base, origin, local, today, lang: ctx.lang };
 }
 
-export { ASSET_VERSION, faviconSvg, postUrl, tagUrl, pathUrl };
+export { ASSET_VERSION, faviconSvg, postUrl, tagUrl, thoughtUrl, pathUrl };

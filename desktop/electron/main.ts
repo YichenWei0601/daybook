@@ -16,17 +16,24 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   appT,
+  createAnotherPost,
   createDailyPost,
+  createThought,
   DEFAULT_SITE_CONFIG,
   isValidSlug,
+  loadEntries,
   loadPost,
-  loadPosts,
+  loadThought,
   normalizeLang,
   normalizeTheme,
+  postExists,
   postFilePath,
   readSiteConfig,
   savePost,
+  saveThought,
   startPreviewServer,
+  thoughtExists,
+  thoughtFilePath,
   todayString,
   writeSiteConfig,
 } from '@daily/core';
@@ -263,7 +270,7 @@ async function getAppState() {
     repoRoot,
     repoName: repoRoot ? path.basename(repoRoot) : '',
     config: { ...DEFAULT_SITE_CONFIG },
-    posts: [] as ReturnType<typeof loadPosts>,
+    posts: [] as ReturnType<typeof loadEntries>,
     git: emptyGitState(),
     localUrl: previewServer?.url || '',
     version: app.getVersion(),
@@ -272,7 +279,7 @@ async function getAppState() {
   if (!repoRoot) return base;
   const dir = path.join(repoRoot, 'content');
   const [posts, git] = await Promise.all([
-    Promise.resolve(loadPosts(dir, { includeDrafts: true })),
+    Promise.resolve(loadEntries(dir, { includeDrafts: true })),
     getGitState(repoRoot),
   ]);
   return {
@@ -391,27 +398,40 @@ function registerIpc(): void {
     return result;
   });
 
+  ipcMain.handle('posts:createAnother', async () => {
+    return createAnotherPost(contentDir(), todayString(), { lang: currentPrefs().lang });
+  });
+
+  ipcMain.handle('posts:createThought', async () => {
+    return createThought(contentDir());
+  });
+
   ipcMain.handle('posts:read', async (_event, slug: string) => {
     if (!isValidSlug(slug)) throw new Error(tr('dialog.invalidSlug'));
-    return loadPost(contentDir(), slug);
+    const dir = contentDir();
+    if (!postExists(dir, slug) && thoughtExists(dir, slug)) return loadThought(dir, slug);
+    return loadPost(dir, slug);
   });
 
   ipcMain.handle(
     'posts:save',
     async (_event, payload: { slug: string; meta: Record<string, unknown>; body: string }) => {
       if (!payload || !isValidSlug(payload.slug)) throw new Error(tr('dialog.invalidSlug'));
-      const post = savePost(contentDir(), {
-        slug: payload.slug,
-        meta: payload.meta || {},
-        body: payload.body ?? '',
-      });
+      const meta = payload.meta || {};
+      const dir = contentDir();
+      const post =
+        meta.kind === 'thought'
+          ? saveThought(dir, { slug: payload.slug, meta, body: payload.body ?? '' })
+          : savePost(dir, { slug: payload.slug, meta, body: payload.body ?? '' });
       return { post, savedAt: Date.now() };
     }
   );
 
-  ipcMain.handle('posts:delete', async (_event, slug: string) => {
+  ipcMain.handle('posts:delete', async (_event, slug: string, kind?: string) => {
     if (!isValidSlug(slug)) throw new Error(tr('dialog.invalidSlug'));
-    const file = postFilePath(contentDir(), slug);
+    const dir = contentDir();
+    const isThought = kind === 'thought' || (!postExists(dir, slug) && thoughtExists(dir, slug));
+    const file = isThought ? thoughtFilePath(dir, slug) : postFilePath(dir, slug);
     await shell.trashItem(file);
     return { ok: true };
   });
@@ -454,10 +474,15 @@ function registerIpc(): void {
     return { path: assetPath };
   });
 
-  ipcMain.handle('site:openLocal', async (_event, slug?: string) => {
+  ipcMain.handle('site:openLocal', async (_event, slug?: string, kind?: string) => {
     const server = await ensurePreviewServer();
     if (!server) throw new Error(tr('dialog.previewStartFailed'));
-    const target = isValidSlug(slug || '') ? `posts/${encodeURIComponent(slug as string)}/` : '';
+    let target = '';
+    if (isValidSlug(slug || '')) {
+      const dir = contentDir();
+      const isThought = kind === 'thought' || (!postExists(dir, slug as string) && thoughtExists(dir, slug as string));
+      target = `${isThought ? 'thoughts' : 'posts'}/${encodeURIComponent(slug as string)}/`;
+    }
     const url = `${server.url}${target}`;
     await shell.openExternal(url);
     return { url };
@@ -532,6 +557,11 @@ function buildMenu(): void {
     label: m('menu.file'),
     submenu: [
       { label: m('menu.newToday'), accelerator: 'CommandOrControl+N', click: () => sendMenuAction('new-today') },
+      {
+        label: m('menu.newThought'),
+        accelerator: 'CommandOrControl+Shift+N',
+        click: () => sendMenuAction('new-thought'),
+      },
       { label: m('menu.save'), accelerator: 'CommandOrControl+S', click: () => sendMenuAction('save') },
       { type: 'separator' },
       { label: m('menu.publish'), accelerator: 'CommandOrControl+Shift+U', click: () => sendMenuAction('upload') },

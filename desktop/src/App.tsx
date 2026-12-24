@@ -43,6 +43,7 @@ import {
   SquareCode,
   Strikethrough,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { dayOfYear, daysInYear } from '@daily/core/dates';
 import { textStats } from '@daily/core/markdown';
@@ -52,6 +53,7 @@ import type {
   PostDraftMeta,
   PostFull,
   PostMeta,
+  SidebarTab,
   SiteConfig,
   UploadResult,
   ViewMode,
@@ -156,6 +158,9 @@ function toolbarGroups(t: Translate): { action: FormatAction; label: string; ico
 
 function comparePosts(a: PostMeta, b: PostMeta): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+  const at = a.time || '';
+  const bt = b.time || '';
+  if (at !== bt) return at < bt ? 1 : -1;
   if (a.mtimeMs !== b.mtimeMs) return b.mtimeMs - a.mtimeMs;
   return a.slug < b.slug ? 1 : -1;
 }
@@ -211,6 +216,13 @@ export default function App() {
     return 'split';
   });
   const [search, setSearch] = useState('');
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => {
+    try {
+      return localStorage.getItem('daily-sidebar-tab') === 'thoughts' ? 'thoughts' : 'entries';
+    } catch {
+      return 'entries';
+    }
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('daily-sidebar-collapsed') === '1';
@@ -231,6 +243,8 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
+  // After a new entry or thought loads, focus lands once the fresh editor has mounted.
+  const pendingFocusRef = useRef<{ slug: string; target: 'title' | 'editor' } | null>(null);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const splitGridRef = useRef<HTMLDivElement | null>(null);
   const splitDragRef = useRef<{ startX: number; startRatio: number; usable: number; pointerId: number } | null>(null);
@@ -418,6 +432,7 @@ export default function App() {
         setMeta(draft);
         setBody(post.body);
         setEditorNonce((n) => n + 1);
+        setSidebarTab(post.kind === 'thought' ? 'thoughts' : 'entries');
         setDirty(false);
         setSaveStatus('saved');
         setSavedAt(post.mtimeMs);
@@ -438,6 +453,22 @@ export default function App() {
     },
     [showToast, t, updatePostsFromPost]
   );
+
+  // Focus after a newly created entry/thought has rendered. The editor mounts in a
+  // child effect, which runs before this parent effect, so the fresh view is ready.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || !activeSlug || pending.slug !== activeSlug) return;
+    pendingFocusRef.current = null;
+    if (pending.target === 'title') {
+      const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
+      if (titleInput) {
+        titleInput.focus();
+        return;
+      }
+    }
+    editorRef.current?.focus();
+  }, [activeSlug, editorNonce]);
 
   const initializeFromState = useCallback(
     async (state: AppState) => {
@@ -466,12 +497,16 @@ export default function App() {
     [clearActive, loadPostBySlug]
   );
 
+  // Boot once with the freshly loaded state. The callback identity changes whenever
+  // the UI language changes, so read it through a ref instead of re-initializing.
+  const initializeRef = useRef(initializeFromState);
+  initializeRef.current = initializeFromState;
   useEffect(() => {
     let cancelled = false;
     window.daily
       .getState()
       .then((state) => {
-        if (!cancelled) void initializeFromState(state);
+        if (!cancelled) void initializeRef.current(state);
       })
       .catch((error) => {
         if (!cancelled) setBootError(friendlyError(error));
@@ -479,7 +514,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [initializeFromState]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -554,13 +589,9 @@ export default function App() {
         return;
       }
       updatePostsFromPost(result.post);
+      pendingFocusRef.current = { slug: result.post.slug, target: result.post.title ? 'editor' : 'title' };
       await loadPostBySlug(result.post.slug);
       if (result.created) showToast(t('toast.todayCreated'));
-      window.requestAnimationFrame(() => {
-        const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
-        if (titleInput && !result.post.title) titleInput.focus();
-        else editorRef.current?.focus();
-      });
     } catch (error) {
       showToast(t('toast.createFailed', { error: friendlyError(error) }), { tone: 'error' });
     }
@@ -571,6 +602,40 @@ export default function App() {
     if (ok) showToast(t('toast.saved'));
     else showToast(t('toast.saveFailed'), { tone: 'error' });
   }, [showToast, t]);
+
+  const handleNewAnother = useCallback(async () => {
+    const ok = await saveNowRef.current();
+    if (!ok) {
+      showToast(t('toast.unsavedNew'), { tone: 'error' });
+      return;
+    }
+    try {
+      const result = await window.daily.createAnotherPost();
+      updatePostsFromPost(result.post);
+      pendingFocusRef.current = { slug: result.post.slug, target: 'title' };
+      await loadPostBySlug(result.post.slug);
+      if (result.created) showToast(t('toast.anotherCreated'));
+    } catch (error) {
+      showToast(t('toast.createFailed', { error: friendlyError(error) }), { tone: 'error' });
+    }
+  }, [loadPostBySlug, showToast, t, updatePostsFromPost]);
+
+  const handleNewThought = useCallback(async () => {
+    const ok = await saveNowRef.current();
+    if (!ok) {
+      showToast(t('toast.unsavedNew'), { tone: 'error' });
+      return;
+    }
+    try {
+      const result = await window.daily.createThought();
+      updatePostsFromPost(result.post);
+      pendingFocusRef.current = { slug: result.post.slug, target: 'editor' };
+      await loadPostBySlug(result.post.slug);
+      if (result.created) showToast(t('toast.thoughtCreated'));
+    } catch (error) {
+      showToast(t('toast.createFailed', { error: friendlyError(error) }), { tone: 'error' });
+    }
+  }, [loadPostBySlug, showToast, t, updatePostsFromPost]);
 
   const changeView = useCallback((mode: ViewMode) => {
     setViewMode(mode);
@@ -593,6 +658,15 @@ export default function App() {
       /* ignore */
     }
   }, [sidebarCollapsed]);
+
+  // Remember which list (entries or thoughts) the sidebar was showing.
+  useEffect(() => {
+    try {
+      localStorage.setItem('daily-sidebar-tab', sidebarTab);
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarTab]);
 
   // Persist the split ratio once a drag has settled.
   useEffect(() => {
@@ -798,7 +872,7 @@ export default function App() {
       return;
     }
     try {
-      await window.daily.openLocal(latestRef.current.slug || undefined);
+      await window.daily.openLocal(latestRef.current.slug || undefined, latestRef.current.meta?.kind || undefined);
     } catch (error) {
       showToast(friendlyError(error), { tone: 'error' });
     }
@@ -904,10 +978,14 @@ export default function App() {
       if (latestRef.current.slug === slug) {
         latestRef.current = { ...latestRef.current, dirty: false };
       }
-      const order = appStateRef.current?.posts.map((post) => post.slug) || [];
+      const kind = latestRef.current.meta?.kind === 'thought' ? 'thought' : 'post';
+      const order =
+        appStateRef.current?.posts
+          .filter((post) => (post.kind === 'thought' ? 'thought' : 'post') === kind)
+          .map((post) => post.slug) || [];
       const index = order.indexOf(slug);
       const nextSlug = order[index + 1] || order[index - 1] || null;
-      await window.daily.deletePost(slug);
+      await window.daily.deletePost(slug, kind);
       const nextState = await window.daily.getState();
       setAppState(nextState);
       if (nextSlug && nextState.posts.some((post) => post.slug === nextSlug)) {
@@ -958,6 +1036,7 @@ export default function App() {
 
   const actionsRef = useRef({
     newToday: handleNewToday,
+    newThought: handleNewThought,
     upload: () => handleUpload(),
     manualSave: handleManualSave,
     openLocal: handleOpenLocal,
@@ -967,6 +1046,7 @@ export default function App() {
   });
   actionsRef.current = {
     newToday: handleNewToday,
+    newThought: handleNewThought,
     upload: () => handleUpload(),
     manualSave: handleManualSave,
     openLocal: handleOpenLocal,
@@ -979,6 +1059,7 @@ export default function App() {
     const unsubscribe = window.daily.onMenuAction((action) => {
       const actions = actionsRef.current;
       if (action === 'new-today') void actions.newToday();
+      else if (action === 'new-thought') void actions.newThought();
       else if (action === 'save') void actions.manualSave();
       else if (action === 'upload') void actions.upload();
       else if (action === 'open-local') void actions.openLocal();
@@ -999,6 +1080,9 @@ export default function App() {
       if (key === 's') {
         event.preventDefault();
         void actionsRef.current.manualSave();
+      } else if (key === 'n' && event.shiftKey) {
+        event.preventDefault();
+        void actionsRef.current.newThought();
       } else if (key === 'n' && !event.shiftKey) {
         event.preventDefault();
         void actionsRef.current.newToday();
@@ -1127,6 +1211,32 @@ export default function App() {
             ? t('topbar.savedAt', { time: formatSavedTime(savedAt) })
             : t('topbar.saved');
 
+  const isThought = meta?.kind === 'thought';
+  const metaActions = meta ? (
+    <div className="doc-meta-actions">
+      <button
+        type="button"
+        className={`draft-toggle${meta.draft ? ' is-draft' : ''}`}
+        onClick={() => updateMeta({ draft: !meta.draft })}
+        title={meta.draft ? t('doc.draftTitle') : t('doc.publicTitle')}
+        aria-pressed={meta.draft}
+      >
+        {meta.draft ? <EyeOff size={14} /> : <Globe size={14} />}
+        <span>{meta.draft ? t('doc.draft') : t('doc.public')}</span>
+      </button>
+      <button
+        type="button"
+        className="doc-delete-btn"
+        onClick={() => setDeleteOpen(true)}
+        title={t('doc.deleteTitle')}
+        aria-label={t('doc.deleteAria')}
+      >
+        <Trash2 size={14} />
+        <span>{t('doc.delete')}</span>
+      </button>
+    </div>
+  ) : null;
+
   return (
     <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       {sidebarCollapsed ? null : (
@@ -1135,10 +1245,14 @@ export default function App() {
           posts={appState.posts}
           git={appState.git}
           activeSlug={activeSlug}
+          tab={sidebarTab}
+          onTabChange={setSidebarTab}
           search={search}
           onSearchChange={setSearch}
           onSelect={(slug) => void handleSelectPost(slug)}
           onNewToday={() => void handleNewToday()}
+          onNewAnother={() => void handleNewAnother()}
+          onNewThought={() => void handleNewThought()}
           onOpenSettings={() => openSettings()}
           onToggle={toggleSidebar}
         />
@@ -1164,6 +1278,7 @@ export default function App() {
                   <CalendarDays size={15} />
                   <span>
                     {parts.weekday} · {formatDate(meta.date, lang)}
+                    {isThought && meta.time ? ` · ${meta.time}` : ''}
                   </span>
                 </span>
                 <button
@@ -1241,75 +1356,71 @@ export default function App() {
               </div>
             </header>
 
-            <section className="doc-head" aria-label={t('topbar.entryDetails')}>
-              <input
-                id="doc-title-input"
-                className="doc-title-input"
-                value={meta.title}
-                onChange={(event) => updateMeta({ title: event.target.value })}
-                placeholder={t('doc.titlePlaceholder')}
-                spellCheck={false}
-                aria-label={t('doc.titleAria')}
-              />
-              <div className="doc-meta-row">
-                <div className="doc-meta-fields">
-                  <label className="meta-field meta-weather" title={t('doc.weather')}>
-                    <CloudSun size={15} />
-                    <input
-                      type="text"
-                      value={meta.weather}
-                      onChange={(event) => updateMeta({ weather: event.target.value })}
-                      placeholder={t('doc.weather')}
-                      aria-label={t('doc.weather')}
-                    />
-                  </label>
-                  <label className="meta-field meta-mood" title={t('doc.mood')}>
-                    <Smile size={15} />
-                    <input
-                      type="text"
-                      value={meta.mood}
-                      onChange={(event) => updateMeta({ mood: event.target.value })}
-                      placeholder={t('doc.mood')}
-                      aria-label={t('doc.mood')}
-                    />
-                  </label>
-                  <label className="meta-field meta-location" title={t('doc.place')}>
-                    <MapPin size={15} />
-                    <input
-                      type="text"
-                      value={meta.location}
-                      onChange={(event) => updateMeta({ location: event.target.value })}
-                      placeholder={t('doc.place')}
-                      aria-label={t('doc.place')}
-                    />
-                  </label>
-                  <span className="meta-divider" aria-hidden="true" />
-                  <TagInput tags={meta.tags} onChange={(tags) => updateMeta({ tags })} />
+            {isThought ? (
+              <section className="doc-head doc-head-thought" aria-label={t('topbar.entryDetails')}>
+                <div className="doc-meta-row thought-meta-row">
+                  <div className="doc-meta-fields">
+                    <span className="thought-kind">
+                      <Zap size={14} />
+                      <span>{t('doc.thought')}</span>
+                      {meta.time ? <span className="thought-time">{meta.time}</span> : null}
+                    </span>
+                    <span className="meta-divider" aria-hidden="true" />
+                    <TagInput tags={meta.tags} onChange={(tags) => updateMeta({ tags })} />
+                  </div>
+                  {metaActions}
                 </div>
-                <div className="doc-meta-actions">
-                  <button
-                    type="button"
-                    className={`draft-toggle${meta.draft ? ' is-draft' : ''}`}
-                    onClick={() => updateMeta({ draft: !meta.draft })}
-                    title={meta.draft ? t('doc.draftTitle') : t('doc.publicTitle')}
-                    aria-pressed={meta.draft}
-                  >
-                    {meta.draft ? <EyeOff size={14} /> : <Globe size={14} />}
-                    <span>{meta.draft ? t('doc.draft') : t('doc.public')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="doc-delete-btn"
-                    onClick={() => setDeleteOpen(true)}
-                    title={t('doc.deleteTitle')}
-                    aria-label={t('doc.deleteAria')}
-                  >
-                    <Trash2 size={14} />
-                    <span>{t('doc.delete')}</span>
-                  </button>
+              </section>
+            ) : (
+              <section className="doc-head" aria-label={t('topbar.entryDetails')}>
+                <input
+                  id="doc-title-input"
+                  className="doc-title-input"
+                  value={meta.title}
+                  onChange={(event) => updateMeta({ title: event.target.value })}
+                  placeholder={t('doc.titlePlaceholder')}
+                  spellCheck={false}
+                  aria-label={t('doc.titleAria')}
+                />
+                <div className="doc-meta-row">
+                  <div className="doc-meta-fields">
+                    <label className="meta-field meta-weather" title={t('doc.weather')}>
+                      <CloudSun size={15} />
+                      <input
+                        type="text"
+                        value={meta.weather}
+                        onChange={(event) => updateMeta({ weather: event.target.value })}
+                        placeholder={t('doc.weather')}
+                        aria-label={t('doc.weather')}
+                      />
+                    </label>
+                    <label className="meta-field meta-mood" title={t('doc.mood')}>
+                      <Smile size={15} />
+                      <input
+                        type="text"
+                        value={meta.mood}
+                        onChange={(event) => updateMeta({ mood: event.target.value })}
+                        placeholder={t('doc.mood')}
+                        aria-label={t('doc.mood')}
+                      />
+                    </label>
+                    <label className="meta-field meta-location" title={t('doc.place')}>
+                      <MapPin size={15} />
+                      <input
+                        type="text"
+                        value={meta.location}
+                        onChange={(event) => updateMeta({ location: event.target.value })}
+                        placeholder={t('doc.place')}
+                        aria-label={t('doc.place')}
+                      />
+                    </label>
+                    <span className="meta-divider" aria-hidden="true" />
+                    <TagInput tags={meta.tags} onChange={(tags) => updateMeta({ tags })} />
+                  </div>
+                  {metaActions}
                 </div>
-              </div>
-            </section>
+              </section>
+            )}
 
             <div
               className={`editor-grid mode-${viewMode}${resizing ? ' is-resizing' : ''}`}
@@ -1373,6 +1484,7 @@ export default function App() {
                       ref={editorRef}
                       initialDoc={body}
                       lang={lang}
+                      placeholder={isThought ? t('editor.thoughtPlaceholder') : undefined}
                       onChange={handleBodyChange}
                       onImageFile={handleImageFile}
                     />
@@ -1434,7 +1546,7 @@ export default function App() {
                           {t('previewPane.draftBanner')}
                         </div>
                       ) : null}
-                      <header className="pv-head">
+                      <header className={`pv-head${isThought ? ' pv-head-thought' : ''}`}>
                         <div className="pv-stamp">
                           <span className="pv-stamp-day">{parts.dayPadded}</span>
                           <span className="pv-stamp-meta">
@@ -1443,15 +1555,25 @@ export default function App() {
                             {parts.weekday}
                           </span>
                         </div>
-                        <h1 className="pv-title">{displayTitle(meta, lang)}</h1>
-                        <div className="pv-meta">
-                          <span>{formatDate(meta.date, lang)}</span>
-                          {meta.weather ? <span>{meta.weather}</span> : null}
-                          {meta.mood ? <span>{meta.mood}</span> : null}
-                          {meta.location ? <span>{meta.location}</span> : null}
-                          <span>{tp('counts.minRead', stats.readingTime)}</span>
-                          <span>{tp('counts.words', stats.wordCount)}</span>
-                        </div>
+                        {isThought ? (
+                          <div className="pv-meta">
+                            <span className="pv-kind">{t('doc.thought')}</span>
+                            <span>{formatDate(meta.date, lang)}</span>
+                            {meta.time ? <span className="pv-time">{meta.time}</span> : null}
+                          </div>
+                        ) : (
+                          <>
+                            <h1 className="pv-title">{displayTitle(meta, lang)}</h1>
+                            <div className="pv-meta">
+                              <span>{formatDate(meta.date, lang)}</span>
+                              {meta.weather ? <span>{meta.weather}</span> : null}
+                              {meta.mood ? <span>{meta.mood}</span> : null}
+                              {meta.location ? <span>{meta.location}</span> : null}
+                              <span>{tp('counts.minRead', stats.readingTime)}</span>
+                              <span>{tp('counts.words', stats.wordCount)}</span>
+                            </div>
+                          </>
+                        )}
                         {meta.tags.length ? (
                           <div className="pv-tags">
                             {meta.tags.map((tag) => (

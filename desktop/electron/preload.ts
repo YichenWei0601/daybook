@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DailyApi, Prefs, SavePostPayload, SiteConfig } from '../shared/types';
+import type { DailyApi, PostKind, Prefs, SavePostPayload, SiteConfig } from '../shared/types';
 
 const api: DailyApi = {
   // Read synchronously before the page renders so the first paint already has
@@ -11,14 +11,16 @@ const api: DailyApi = {
   openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
   revealRepo: () => ipcRenderer.invoke('app:revealRepo'),
   createToday: () => ipcRenderer.invoke('posts:createToday'),
+  createAnotherPost: () => ipcRenderer.invoke('posts:createAnother'),
+  createThought: () => ipcRenderer.invoke('posts:createThought'),
   readPost: (slug: string) => ipcRenderer.invoke('posts:read', slug),
   savePost: (payload: SavePostPayload) => ipcRenderer.invoke('posts:save', payload),
-  deletePost: (slug: string) => ipcRenderer.invoke('posts:delete', slug),
+  deletePost: (slug: string, kind?: PostKind) => ipcRenderer.invoke('posts:delete', slug, kind),
   saveSiteConfig: (patch: Partial<SiteConfig>) => ipcRenderer.invoke('site:saveConfig', patch),
   pickImages: () => ipcRenderer.invoke('images:pick'),
   saveImageData: (payload: { name: string; data: Uint8Array }) =>
     ipcRenderer.invoke('images:saveData', payload),
-  openLocal: (slug?: string) => ipcRenderer.invoke('site:openLocal', slug),
+  openLocal: (slug?: string, kind?: PostKind) => ipcRenderer.invoke('site:openLocal', slug, kind),
   openOnline: () => ipcRenderer.invoke('site:openOnline'),
   gitStatus: () => ipcRenderer.invoke('git:status'),
   upload: (options?: { pullRebase?: boolean }) => ipcRenderer.invoke('git:upload', options),

@@ -68,6 +68,26 @@ export function todayString() {
   return toDateString(new Date());
 }
 
+/** "15:30" (24-hour local time). */
+export function toTimeString(date = new Date()) {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** Accept "15:30", "15:30:00", "9:05" or "1530" and return "HH:mm"; otherwise the fallback. */
+export function normalizeTimeValue(value, fallback = '') {
+  const raw = String(value ?? '').trim();
+  let match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw);
+  if (!match) match = /^(\d{2})(\d{2})$/.exec(raw);
+  if (match) {
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+      return `${pad2(hours)}:${pad2(minutes)}`;
+    }
+  }
+  return fallback;
+}
+
 export function dateParts(dateStr, lang = 'en') {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
   if (!match) return null;

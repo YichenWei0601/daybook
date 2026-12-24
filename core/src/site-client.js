@@ -243,8 +243,15 @@
       highlightInto(title, item.title || t('search.untitled'), tokens);
       var date = document.createElement('span');
       date.className = 'search-result-date';
-      date.textContent = formatDate(item.date || '', 'monthDayYear', currentLang);
+      date.textContent =
+        formatDate(item.date || '', 'monthDayYear', currentLang) + (item.time ? ' · ' + item.time : '');
       top.appendChild(title);
+      if (item.kind === 'thought') {
+        var kind = document.createElement('span');
+        kind.className = 'search-result-kind';
+        kind.textContent = t('search.thoughtKind');
+        top.insertBefore(kind, title);
+      }
       top.appendChild(date);
 
       var excerpt = document.createElement('span');
