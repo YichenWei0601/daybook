@@ -2,8 +2,8 @@
 
 一个给自己写 daily 日志的完整系统，极简编排（paper / ink / cobalt）风格；界面支持 **English / 简体中文**，外观支持 **Light / Dark / System**：
 
-- **网站**：纯静态的日志站点（Writing / Archive / Tags / About / 搜索 / RSS / sitemap / 404），由 `content/` 里的 Markdown 生成，推送后由 GitHub Actions 自动发布到 GitHub Pages。右上角 **Aa** 菜单可切换主题（Light / Dark / System）和界面语言（English / 简体中文）。
-- **桌面 App**：macOS 写作工具「Daybook」。左边写 Markdown，右边实时预览；自动保存；粘贴或拖入图片自动入库；一键 **Publish / 发布** 完成 `git add / commit / push`，并打开本地预览服务器。Settings → **Appearance & language** 可切换主题和界面语言。
+- **网站**：纯静态的日志站点（Writing / Archive / Tags / About / 搜索 / RSS / sitemap / 404），由 `content/` 里的 Markdown 生成（支持 LaTeX 数学公式），推送后由 GitHub Actions 自动发布到 GitHub Pages。右上角 **Aa** 菜单可切换主题（Light / Dark / System）和界面语言（English / 简体中文）。
+- **桌面 App**：macOS 写作工具「Daybook」。左边写 Markdown，右边实时预览（含公式渲染）；自动保存；粘贴或拖入图片自动入库；一键 **Publish / 发布** 完成 `git add / commit / push`，并打开本地预览服务器。Settings → **Appearance & language** 可切换主题和界面语言。
 - **本地预览**：`npm run dev:site` 启动动态预览（草稿可见、改文件自动刷新）；App 顶栏的 **Local preview** 也能随时在浏览器里打开当前日志。
 
 > 界面文案（网站导航、App 菜单与按钮、提示框标题、代码块按钮等）支持 English / 简体中文 切换；你写的日志内容（标题、正文、标签、站点标题）不会被翻译，写什么语言都可以。
@@ -112,7 +112,7 @@ App 直接调用本机的 `git` 命令完成推送（禁用交互式提示）。
 - **顶栏**：日期与保存状态（点击即保存，`⌘S`）、视图切换（Split / Write / Preview）、Local preview（`⌘⇧P`）、Publish（`⌘⇧U`）、线上站点图标（配置好仓库后出现）。
 - **日志信息区**：标题（Title…）、Weather、Mood、Place、标签（回车或逗号确认），以及 Public / Draft 开关。草稿只保存在本地和仓库里，不会出现在公开网站上；本地预览里仍可看到。最右侧是 **Delete / 删除** 按钮，见下文「删除日志」。
 - **编辑器**：CodeMirror 6，Markdown 语法高亮、格式工具栏、粘贴或拖入图片自动保存到 `content/images/YYYY/MM/` 并插入图片引用。
-- **预览**：与网站使用同一套 Markdown 渲染和排版样式（包含目录、代码复制、高亮、提示框等）。
+- **预览**：与网站使用同一套 Markdown 渲染和排版样式（包含目录、代码复制、高亮、提示框、数学公式等）。
 
 ### 界面语言与外观
 
@@ -183,6 +183,12 @@ Settings 弹窗里的 **Site details** 会保存到 `content/site.json`：Site t
 - **脚注**：正文 `[^1]`，文末 `[^1]: 说明`
 - **提示框**：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`，标题显示为 Note / Tip / Important / Warning / Caution（中文界面为 说明 / 提示 / 重要 / 注意 / 小心），随界面语言实时切换
 - **代码块**（highlight.js 高亮 + Copy 按钮，中文界面为「复制 / 已复制」）与行内代码
+- **数学公式（LaTeX / KaTeX）**，网站和 App 预览都支持，下面四种写法都可以：
+  - 行内公式：`\( ... \)` 或 `$ ... $`，例如 `\(E = mc^2\)`、`$a^2 + b^2 = c^2$`
+  - 展示公式（单独居中一行）：`\[ ... \]` 或 `$$ ... $$`。`$$` 可以单独成行也可以跨多行，支持 `\begin{aligned}…\end{aligned}`、`\begin{cases}…\end{cases}` 等环境；写在句子中间的 `$$...$$` / `\[...\]` 同样按展示模式渲染
+  - 公式在构建 / 预览时由 KaTeX 渲染成 HTML + MathML（带屏幕阅读器支持、宽公式可横向滚动、浅色/深色主题自动适配），页面不需要加载数学脚本；站点静态资源自带 KaTeX 的 woff2 字体（`/assets/fonts/`）
+  - `$5`、`$10` 这类价格不会被误判成公式，真要写美元符号时用 `\$`；行内代码和代码块里的 `$`、`\(`、`\[` 保持原样；没写闭合的定界符按普通文字显示
+  - 语法写错时只会在原位置显示一段红色报错，不影响整页；摘要、搜索索引和字数统计会去掉定界符保留公式文字
 - 图片：`![说明](/images/2026/12/photo.jpg)`，`/images/...` 对应 `content/images/...`；在 App 里粘贴或拖入图片会自动命名并保存到这里
 - 站内根路径链接（如 `[Archive](/archive/)`、`[RSS](/rss.xml)`）在部署到项目子路径时会自动加上前缀；不要手写 `/仓库名/...` 前缀
 
@@ -222,6 +228,8 @@ npm run preview:site            # http://127.0.0.1:4173
 | `DAILY_CONTENT_DIR` | 使用其他内容目录 |
 | `PORT` | `dev:site` / `preview:site` 的端口 |
 
+站点静态资源里包含 KaTeX 的样式和 20 个 woff2 字体（`assets/fonts/`，约 300 KB），由 `core/scripts/generate-assets.mjs` 从 `node_modules/katex` 读取并内嵌进 `generated-assets.js`；App 预览则通过 Vite 直接打包 `katex/dist/katex.min.css` 和同一套字体。
+
 ```bash
 # 构建并打包 macOS 应用（输出到 desktop/release/mac-arm64/Daybook.app）
 npm run dist:app
@@ -259,10 +267,11 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 │       ├── dates.js         # 日期工具（英文 / 中文，网站与渲染进程共用）
 │       ├── i18n.js          # 界面文案字典、语言与主题工具（网站和 App 共用）
 │       ├── markdown.js      # Markdown 渲染（callout、锚点、表格、代码高亮等）
+│       ├── math.js          # LaTeX 数学公式（KaTeX；\( \)、\[ \]、$、$$ 四种定界符）
 │       ├── site.js          # 网站模板与全部页面渲染
 │       ├── server.js        # 本地动态预览服务器（SSE 自动刷新）
 │       ├── site.css / markdown.css / tokens.css / site-client.js
-│       └── generated-assets.js  # 构建脚本生成的内联资源（勿手改）
+│       └── generated-assets.js  # 构建脚本生成的内联资源（含 KaTeX 样式与 woff2 字体，勿手改）
 ├── site/                    # 静态站点构建、开发预览、静态预览脚本
 ├── desktop/                 # Electron + React + CodeMirror 6 桌面应用
 │   ├── electron/            # 主进程、preload、Git 集成（git.ts）
@@ -284,7 +293,7 @@ iconutil -c icns desktop/build/icon.iconset -o desktop/build/icon.icns
 ## 9. 测试
 
 ```bash
-# 单元测试：日期、语言/主题工具、frontmatter、Markdown、路由、空日志状态、RSS、预览服务器、子路径构建
+# 单元测试：日期、语言/主题工具、frontmatter、Markdown、数学公式、路由、空日志状态、RSS、预览服务器、子路径构建
 npm test
 
 # 桌面 App 端到端测试：临时目录 + 本地 bare 仓库，不联网
@@ -294,7 +303,7 @@ npm run build:app && node tests/e2e-app.mjs
 node tests/site-browser.mjs
 ```
 
-端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓、界面语言（English / 简体中文）与主题（Light / Dark / System）切换及重启后恢复、站点语言写入 `site.json`。
+端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓、界面语言（English / 简体中文）与主题（Light / Dark / System）切换及重启后恢复、站点语言写入 `site.json`、KaTeX 公式在网站与 App 预览中的渲染和字体加载（`\(...\)`、`$...$`、`\[...\]`、`$$...$$`）。
 
 网站与端到端测试使用 `tests/fixtures/content/` 里的示例日志（临时复制到测试目录），不会改动你的 `content/`。
 

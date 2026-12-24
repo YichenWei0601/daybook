@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import '../../core/src/tokens.css';
+import 'katex/dist/katex.min.css';
 import '../../core/src/markdown.css';
 import './styles.css';
 import App from './App';

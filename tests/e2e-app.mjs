@@ -80,12 +80,11 @@ function setupFixture() {
     },
   });
 
-  // The shipped content/posts/ folder starts empty; add the sample entries kept
-  // under tests/fixtures/content to the throwaway repo for the checks below.
-  const samplePosts = path.join(here, 'fixtures', 'content', 'posts');
-  for (const name of fs.readdirSync(samplePosts)) {
-    fs.copyFileSync(path.join(samplePosts, name), path.join(repo, 'content', 'posts', name));
-  }
+  // Swap whatever is in your journal for the fixed sample content kept under
+  // tests/fixtures/content, so these checks never depend on (or touch) real posts.
+  fs.rmSync(path.join(repo, 'content'), { recursive: true, force: true });
+  fs.cpSync(path.join(here, 'fixtures', 'content'), path.join(repo, 'content'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'content', 'images'), { recursive: true });
 
   git(repo, ['init', '-b', 'main']);
   // Rewrite the fake GitHub URL to a local bare repository so real pushes work offline.
@@ -153,7 +152,14 @@ try {
   assert.match(homeHtml, /A Pot of Soup Before the Solstice/);
   assert.equal((await fetch(`${baseUrl}/search.json`)).status, 200);
   assert.equal((await fetch(`${baseUrl}/nope/`)).status, 404);
-  log('local preview server serves home, search index and 404');
+  // The local preview server (main process) serves KaTeX fonts and math HTML too.
+  const previewFont = await fetch(`${baseUrl}/assets/fonts/KaTeX_Main-Regular.woff2`);
+  assert.equal(previewFont.status, 200);
+  assert.equal(previewFont.headers.get('content-type'), 'font/woff2');
+  assert.equal(Buffer.from(await previewFont.arrayBuffer()).subarray(0, 4).toString('latin1'), 'wOF2');
+  const previewMathHtml = await (await fetch(`${baseUrl}/posts/2026-12-18/`)).text();
+  assert.equal((previewMathHtml.match(/class="katex"/g) || []).length, 5, 'local preview serves rendered math');
+  log('local preview server serves home, search index, 404 and KaTeX math assets');
 
   // Rich post renders the full Markdown feature set in the preview.
   await page.locator('.post-item', { hasText: 'A Year of Journaling in Markdown' }).click();
@@ -163,8 +169,26 @@ try {
   assert.equal(await page.locator('.preview-inner .prose table').count(), 1);
   assert.equal(await page.locator('.preview-inner .prose .code-block').count(), 1);
   assert.equal(await page.locator('.preview-inner .prose .footnotes').count(), 1);
+  // LaTeX math: \(...\), $...$, \[...\] and $$...$$ all render with KaTeX.
+  assert.equal(await page.locator('.preview-inner .prose .katex').count(), 5, 'all five formulas render');
+  assert.equal(await page.locator('.preview-inner .prose .math-block').count(), 2);
+  assert.equal(await page.locator('.preview-inner .prose .math-inline').count(), 2);
+  assert.equal(await page.locator('.preview-inner .prose .math-display .katex-display').count(), 1);
+  assert.equal(await page.locator('.preview-inner .prose .katex-error').count(), 0);
+  const mathFont = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const node = document.querySelector('.preview-inner .prose .katex');
+    return {
+      family: getComputedStyle(node).fontFamily,
+      loaded: [...document.fonts]
+        .filter((font) => font.family.includes('KaTeX') && font.status === 'loaded')
+        .map((font) => font.family),
+    };
+  });
+  assert.match(mathFont.family, /KaTeX_Main/, 'KaTeX stylesheet applies to preview math');
+  assert.ok(mathFont.loaded.length > 0, `KaTeX fonts load in the app (${mathFont.loaded.join(', ')})`);
   await screenshot(page, '02-rich-post');
-  log('rich Markdown renders in live preview');
+  log('rich Markdown (including KaTeX math) renders in live preview');
 
   // Create today's entry.
   await page.locator('.new-entry-btn').click();

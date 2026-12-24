@@ -24,6 +24,8 @@ import {
   normalizeLang,
   normalizeTheme,
   parseFrontmatter,
+  plainText,
+  excerpt,
   renderMarkdown,
   savePost,
   serializePost,
@@ -222,6 +224,101 @@ const answer = 42;
   assert.match(linked.html, /href="https:\/\/example\.com"/);
 });
 
+test('markdown renders LaTeX math with \\(...\\), \\[...\\], $...$ and $$...$$', () => {
+  const source = [
+    String.raw`Inline \(a^2 + b^2 = c^2\) and $x_1 + x_2$ side by side.`,
+    '',
+    String.raw`\[ E = mc^2 \]`,
+    '',
+    '$$',
+    String.raw`\int_0^1 x^2 \, dx = \frac{1}{3}`,
+    '$$',
+    '',
+    String.raw`Inline display $$y = mx + b$$ inside a sentence.`,
+    '',
+    '$$\\begin{aligned}',
+    'a &= b + c \\\\',
+    'd &= e - f',
+    '\\end{aligned}$$',
+    '',
+    String.raw`\[`,
+    'z = 1',
+    '\\]',
+  ].join('\n');
+  const { html } = renderMarkdown(source);
+
+  // inline: \(...\) and $...$; block: \[...\], multi-line $$...$$, single-line aligned $$...$$
+  assert.equal((html.match(/class="math math-inline"/g) || []).length, 2);
+  assert.equal((html.match(/class="math math-block"/g) || []).length, 4);
+  // display math written inside a sentence still renders in display mode
+  assert.equal((html.match(/class="math math-display"/g) || []).length, 1);
+  assert.equal((html.match(/class="katex"/g) || []).length, 7);
+  assert.equal((html.match(/class="katex-display"/g) || []).length, 5);
+  assert.doesNotMatch(html, /katex-error/);
+  // The delimiters themselves never leak into the output.
+  assert.doesNotMatch(html, /\\\(|\\\)|\\\[|\\\]|\$\$/);
+  // Display blocks are standalone blocks, not wrapped in a paragraph.
+  assert.doesNotMatch(html, /<p>\s*<div class="math math-block">/);
+
+  const annotations = [...html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map(
+    (match) => match[1]
+  );
+  assert.deepEqual(annotations, [
+    'a^2 + b^2 = c^2',
+    'x_1 + x_2',
+    'E = mc^2',
+    '\\int_0^1 x^2 \\, dx = \\frac{1}{3}',
+    'y = mx + b',
+    '\\begin{aligned}\na &amp;= b + c \\\\\nd &amp;= e - f\n\\end{aligned}',
+    'z = 1',
+  ]);
+  // MathML + HTML output makes formulas accessible to screen readers.
+  assert.match(html, /<span class="katex-mathml"><math xmlns="http:\/\/www\.w3\.org\/1998\/Math\/MathML"/);
+  assert.match(html, /<span class="katex-html" aria-hidden="true">/);
+
+  // Headings keep the formula source for the table of contents and anchors.
+  const heading = renderMarkdown(String.raw`## The $E = mc^2$ idea`);
+  assert.equal(heading.headings[0].text, 'The E = mc^2 idea');
+  assert.equal(heading.headings[0].slug, 'the-e-mc2-idea');
+  assert.match(heading.html, /<h2 id="the-e-mc2-idea">The <span class="math math-inline">/);
+
+  // Math works in callouts, lists and quotes too.
+  const nested = renderMarkdown('> [!TIP]\n> Formula $a^2$ here.\n\n- item with \\(b\\)\n- item with \\[c\\]\n');
+  assert.equal((nested.html.match(/class="katex"/g) || []).length, 3);
+  assert.match(nested.html, /<div class="callout-title" data-i18n="callout.tip">Tip<\/div>/);
+});
+
+test('markdown leaves currency, code and invalid TeX safe from math rendering', () => {
+  // $5 and $10 are prices, \$ is an escaped dollar, and code stays literal.
+  const plain = renderMarkdown(
+    'It costs $5 and $10 today, so $USD is fine. Escaped \\$20 too.\n\nRun `$x^2$` and `\\(y\\)` as code.\n\n```tex\n$$x^2$$\n\\[y\\]\n```'
+  );
+  assert.equal((plain.html.match(/class="katex"/g) || []).length, 0);
+  assert.doesNotMatch(plain.html, /math-inline|math-block|math-display/);
+  assert.match(plain.html, /It costs \$5 and \$10 today, so \$USD is fine\. Escaped \$20 too\./);
+  assert.match(plain.html, /<code>\$x\^2\$<\/code>/);
+  assert.match(plain.html, /<code>\\\(y\\\)<\/code>/);
+  assert.match(plain.html, /\$\$x\^2\$\$/);
+  // Unclosed delimiters stay as ordinary text.
+  const unclosed = renderMarkdown('An unclosed $x + 1 and a lone \\( here.');
+  assert.equal((unclosed.html.match(/class="katex"/g) || []).length, 0);
+  assert.match(unclosed.html, /An unclosed \$x \+ 1 and a lone \( here\./);
+
+  // Invalid TeX renders as an inline error instead of breaking the page.
+  const broken = renderMarkdown(String.raw`Broken $\frac{1}$ here, still readable.`);
+  assert.match(broken.html, /katex-error/);
+  assert.match(broken.html, /still readable\./);
+  assert.doesNotMatch(broken.html, /class="katex"/);
+});
+
+test('plain text, excerpts and search index strip math delimiters', () => {
+  const text = plainText(String.raw`Area $\pi r^2$ and \(\alpha = \frac{1}{2}\), also \[E = mc^2\].`);
+  assert.doesNotMatch(text, /\$|\\\(|\\\)|\\\[|\\\]|\\frac/);
+  assert.match(text, /Area\s+pi\s+r\^2\s+and\s+alpha\s+frac\s+1 2/);
+  assert.match(text, /also\s+E\s+mc\^2/);
+  assert.match(excerpt(String.raw`$$\frac{a}{b}$$ is a fraction.`), /^frac a b is a fraction\.$/);
+});
+
 test('buildRoutes renders base-aware links, feeds, search, tags and drafts', () => {
   const contentDir = makeContentDir();
   const result = buildRoutes({
@@ -247,6 +344,24 @@ test('buildRoutes renders base-aware links, feeds, search, tags and drafts', () 
   assert.ok(map.has('/rss.xml'));
   assert.ok(map.has('/sitemap.xml'));
   assert.ok(map.has('/robots.txt'));
+
+  // KaTeX stylesheet + woff2 fonts ship with the site assets.
+  const css = map.get('/assets/site.css').body;
+  assert.match(css, /@font-face\{[^}]*font-family:KaTeX_Main/);
+  assert.match(css, /url\(fonts\/KaTeX_Main-Regular\.woff2\)/);
+  assert.doesNotMatch(css, /\.(woff|ttf)\)/, 'only woff2 font sources are shipped');
+  const fontNames = [...new Set([...css.matchAll(/url\(fonts\/([^)]+)\)/g)].map((match) => match[1]))];
+  assert.ok(fontNames.length >= 15, `KaTeX font faces in CSS (${fontNames.length})`);
+  for (const name of fontNames) {
+    const fontRoute = map.get(`/assets/fonts/${name}`);
+    assert.ok(fontRoute && Buffer.isBuffer(fontRoute.body), `font route exists for ${name}`);
+    assert.equal(fontRoute.contentType, 'font/woff2');
+  }
+  assert.equal(
+    map.get('/assets/fonts/KaTeX_Main-Regular.woff2').body.subarray(0, 4).toString('latin1'),
+    'wOF2',
+    'embedded font is a real woff2 file'
+  );
 
   const home = map.get('/').html;
   assert.match(home, /<html lang="en" data-lang="en">/);
@@ -303,6 +418,7 @@ test('buildRoutes renders base-aware links, feeds, search, tags and drafts', () 
   const sitemap = map.get('/sitemap.xml').body;
   assert.match(sitemap, /<loc>https:\/\/user\.github\.io\/daily\/posts\/2026-12-20\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/user\.github\.io\/daily\/tags\/thinking\/<\/loc>/);
+  assert.doesNotMatch(sitemap, /\/assets\/fonts\//, 'fonts are not listed in the sitemap');
   assert.match(map.get('/robots.txt').body, /Sitemap: https:\/\/user\.github\.io\/daily\/sitemap\.xml/);
 
   const notFound = map.get('/404.html');
@@ -344,6 +460,14 @@ test('preview server serves live routes, images, port fallback and safe 404s', a
     assert.equal(image.status, 200);
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.equal((await image.arrayBuffer()).byteLength, 7);
+
+    const font = await fetch(`${server.url}assets/fonts/KaTeX_Main-Regular.woff2`);
+    assert.equal(font.status, 200);
+    assert.equal(font.headers.get('content-type'), 'font/woff2');
+    assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString('latin1'), 'wOF2');
+    const css = await (await fetch(`${server.url}assets/site.css`)).text();
+    assert.match(css, /@font-face\{[^}]*font-family:KaTeX_Main/);
+    assert.match(css, /\.prose \.math-block/);
 
     const traversal = await fetch(`${server.url}images/%2e%2e/%2e%2e/about.md`);
     assert.ok([403, 404].includes(traversal.status), `traversal blocked (${traversal.status})`);
@@ -397,6 +521,10 @@ test('static site build honors BASE_PATH, SITE_ORIGIN and SITE_REPO_URL', () => 
   assert.match(postHtml, /<link rel="canonical" href="https:\/\/user\.github\.io\/daily\/posts\/2026-12-21\/">/);
   assert.ok(fs.existsSync(path.join(dist, 'assets', 'site.css')));
   assert.ok(fs.existsSync(path.join(dist, 'assets', 'site.js')));
+  const builtFont = path.join(dist, 'assets', 'fonts', 'KaTeX_Main-Regular.woff2');
+  assert.ok(fs.existsSync(builtFont), 'KaTeX woff2 fonts are written to dist/assets/fonts');
+  assert.equal(fs.readFileSync(builtFont).subarray(0, 4).toString('latin1'), 'wOF2');
+  assert.match(fs.readFileSync(path.join(dist, 'assets', 'site.css'), 'utf8'), /url\(fonts\/KaTeX_Main-Regular\.woff2\)/);
   assert.ok(fs.existsSync(path.join(dist, 'search.json')));
   assert.ok(fs.existsSync(path.join(dist, 'rss.xml')));
   assert.ok(fs.existsSync(path.join(dist, '404.html')));

@@ -259,6 +259,34 @@ try {
   await waitFor(async () => (await page.locator('#search-dialog[open]').count()) === 0, { label: 'search closed with escape' });
 
   // Post page: TOC, copy code, reading progress, mobile TOC structure.
+  // Math (KaTeX) is pre-rendered for all four delimiter styles and its fonts load.
+  const math = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const body = document.querySelector('.post-body.prose');
+    return {
+      katex: body.querySelectorAll('.katex').length,
+      inline: body.querySelectorAll('.math-inline').length,
+      display: body.querySelectorAll('.math-display').length,
+      block: body.querySelectorAll('.math-block').length,
+      displayMode: body.querySelectorAll('.katex-display').length,
+      errors: body.querySelectorAll('.katex-error').length,
+      loadedFonts: [...document.fonts]
+        .filter((font) => font.family.includes('KaTeX') && font.status === 'loaded')
+        .map((font) => font.family),
+      tocHasMath: [...document.querySelectorAll('.post-toc a')].some((link) => /A little math/.test(link.textContent)),
+    };
+  });
+  assert.equal(math.katex, 5, 'five formulas rendered (two inline, two display blocks, one display in a sentence)');
+  assert.equal(math.inline, 2);
+  assert.equal(math.display, 1);
+  assert.equal(math.block, 2);
+  assert.equal(math.displayMode, 3);
+  assert.equal(math.errors, 0);
+  assert.ok(math.loadedFonts.length > 0, `KaTeX fonts loaded (${math.loadedFonts.join(', ')})`);
+  assert.ok(math.tocHasMath, 'math section appears in the TOC');
+  await shot(page, '04a-post-math');
+  console.log('• math renders with KaTeX for \\(…\\), $…$, \\[…\\] and $$…$$');
+
   const tocCount = await page.locator('.post-toc a').count();
   assert.ok(tocCount >= 3, 'TOC links present');
   const copyButton = page.locator('.code-copy').first();

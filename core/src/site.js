@@ -20,7 +20,7 @@ import {
 import { normalizeBase, normalizeOrigin, readSiteConfig } from './config.js';
 import { normalizeLang, sitePlural, siteT } from './i18n.js';
 import { escapeHtml as esc, plainText, renderMarkdown } from './markdown.js';
-import { markdownCss, siteClientJs, siteCss, tokensCss } from './generated-assets.js';
+import { katexCss, katexFonts, markdownCss, siteClientJs, siteCss, tokensCss } from './generated-assets.js';
 
 /* ---------- Icons ---------- */
 
@@ -42,9 +42,22 @@ const ICON = {
 
 const ASSET_VERSION = crypto
   .createHash('sha256')
-  .update(tokensCss + markdownCss + siteCss + siteClientJs)
+  .update(tokensCss + katexCss + markdownCss + siteCss + siteClientJs)
   .digest('hex')
   .slice(0, 8);
+
+// KaTeX woff2 fonts, decoded once per process and served from assets/fonts/.
+let katexFontRoutesCache = null;
+function katexFontRoutes() {
+  if (!katexFontRoutesCache) {
+    katexFontRoutesCache = Object.entries(katexFonts).map(([name, base64]) => ({
+      path: `/assets/fonts/${name}`,
+      body: Buffer.from(base64, 'base64'),
+      contentType: 'font/woff2',
+    }));
+  }
+  return katexFontRoutesCache;
+}
 
 /* ---------- Small helpers ---------- */
 
@@ -892,10 +905,11 @@ export function buildRoutes(options = {}) {
   });
   routes.push({
     path: '/assets/site.css',
-    body: `${tokensCss}\n${markdownCss}\n${siteCss}`,
+    body: `${tokensCss}\n${katexCss}\n${markdownCss}\n${siteCss}`,
     contentType: 'text/css; charset=utf-8',
   });
   routes.push({ path: '/assets/site.js', body: siteClientJs, contentType: 'text/javascript; charset=utf-8' });
+  for (const font of katexFontRoutes()) routes.push(font);
   routes.push({ path: '/favicon.svg', body: faviconSvg(), contentType: 'image/svg+xml; charset=utf-8' });
 
   return { routes, posts, tags, config, base, origin, local, today, lang: ctx.lang };

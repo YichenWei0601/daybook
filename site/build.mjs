@@ -31,12 +31,13 @@ function outputPathFor(routePath) {
   return path.join(outDir, clean);
 }
 
-let fileCount = 0;
+let pageCount = 0;
 for (const route of result.routes) {
   const target = outputPathFor(route.path);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, route.html !== undefined ? route.html : route.body, 'utf8');
-  fileCount += 1;
+  // route.body is a string for text assets and a Buffer for binary ones (KaTeX fonts).
+  fs.writeFileSync(target, route.html !== undefined ? route.html : route.body);
+  if (route.html !== undefined) pageCount += 1;
 }
 
 // Static images live in content/images and are served from /images/...
@@ -56,7 +57,7 @@ const drafts = fs
 
 console.log(`✓ Site built → ${path.relative(root, outDir)}`);
 console.log(
-  `  ${fileCount} pages · ${result.posts.length} ${result.posts.length === 1 ? 'entry' : 'entries'} · ${result.tags.length} ${result.tags.length === 1 ? 'tag' : 'tags'}`
+  `  ${pageCount} pages · ${result.posts.length} ${result.posts.length === 1 ? 'entry' : 'entries'} · ${result.tags.length} ${result.tags.length === 1 ? 'tag' : 'tags'}`
 );
 console.log(`  Base path ${base}${origin ? ` · site ${origin}${base}` : ''}`);
 if (drafts > 0) console.log(`  Skipped ${drafts} ${drafts === 1 ? 'draft' : 'drafts'} (draft: true)`);

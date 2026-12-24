@@ -4,6 +4,7 @@ import taskLists from 'markdown-it-task-lists';
 import mark from 'markdown-it-mark';
 import hljs from 'highlight.js/lib/common';
 import { normalizeLang, sharedT } from './i18n.js';
+import { mathPlugin } from './math.js';
 
 let mdInstance = null;
 
@@ -31,6 +32,7 @@ function inlineText(token) {
   let out = '';
   for (const child of token.children || []) {
     if (child.type === 'text' || child.type === 'code_inline') out += child.content;
+    else if (child.type === 'math_inline' || child.type === 'math_display') out += child.content;
     else if (child.type === 'image') out += child.content || '';
     else if (child.type === 'softbreak' || child.type === 'hardbreak') out += ' ';
     else if (child.type === 'html_inline') out += child.content.replace(/<[^>]+>/g, '');
@@ -143,6 +145,7 @@ function getMd() {
   md.use(footnote);
   md.use(taskLists, { enabled: true, label: true, labelAfter: true });
   md.use(mark);
+  md.use(mathPlugin);
 
   md.core.ruler.push('callouts', calloutRule);
   md.core.ruler.push('collect_headings', headingRule);
@@ -241,6 +244,15 @@ function decodeEntities(text) {
 export function plainText(markdown) {
   let text = String(markdown || '').replace(/\r\n?/g, '\n');
   text = text.replace(/^(?:```|~~~)[\s\S]*?(?:```|~~~)\s*$/gm, ' ');
+  // Inline code and math: drop the delimiters so the words inside stay searchable.
+  text = text.replace(/`[^`\n]*`/g, ' ');
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, ' $1 ');
+  text = text.replace(/\\\[([\s\S]+?)\\\]/g, ' $1 ');
+  text = text.replace(/\\\(([\s\S]+?)\\\)/g, ' $1 ');
+  text = text.replace(/(^|[^\\$])\$([^\s$](?:[^$\n]*[^\s$])?)\$(?!\d)/g, '$1 $2 ');
+  // TeX commands (\frac, \alpha, …) keep their names as words; braces become spaces.
+  text = text.replace(/\\([a-zA-Z]+)/g, ' $1 ');
+  text = text.replace(/[{}]/g, ' ');
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, ' ');
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
   text = text.replace(/^\[\^[^\]]+\]:.*$/gm, ' ');

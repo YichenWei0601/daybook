@@ -561,10 +561,51 @@
   line-height: 0;
 }
 
+/* ---------- Math (KaTeX) ----------
+   KaTeX's own stylesheet supplies the fonts and layout; these rules only set
+   spacing and let wide display formulas scroll sideways instead of pushing the
+   page wider. Colours inherit from --ink, so light and dark both work. */
+
+.prose .math-block {
+  margin: 1.6em 0;
+}
+
+.prose .math-block .katex-display,
+.prose .math-display .katex-display {
+  margin: 0;
+}
+
+.prose .math-block .katex-display,
+.prose .math-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.3em 0;
+  scrollbar-width: thin;
+}
+
+.prose .math-display {
+  display: block;
+  margin: 1.4em 0;
+}
+
+.prose .math-error {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+}
+
+/* KaTeX writes its error colour inline (#cc0000); lighten it on dark paper. */
+html[data-theme='dark'] .prose .katex-error {
+  color: var(--danger-hover) !important;
+}
+
 @media (max-width: 720px) {
   .prose {
     font-size: 17.5px;
     line-height: 1.75;
+  }
+
+  .prose .math-block {
+    margin: 1.25em 0;
   }
 
   .prose .code-block pre {
