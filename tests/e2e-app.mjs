@@ -411,6 +411,44 @@ try {
   assert.equal(await page.locator('.split-handle').count(), 1);
   log('editor pane collapses to preview and expands from Show editor or a preview double-click');
 
+  // Hide the navigation sidebar: editor + preview take the whole window, and a button brings it back.
+  const editorWithSidebar = await page.locator('.pane-editor').boundingBox();
+  const previewWithSidebar = await page.locator('.pane-preview').boundingBox();
+  const sidebarBox = await page.locator('.sidebar').boundingBox();
+  const viewWidth = await page.evaluate(() => window.innerWidth);
+  assert.equal(await page.locator('.sidebar-collapse-btn').getAttribute('aria-label'), 'Collapse sidebar');
+  await page.locator('.sidebar-collapse-btn').click();
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 0), { label: 'sidebar hidden' });
+  assert.equal(await page.locator('.app-shell.sidebar-collapsed').count(), 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '1');
+  const editorNoSidebar = await page.locator('.pane-editor').boundingBox();
+  const previewNoSidebar = await page.locator('.pane-preview').boundingBox();
+  const gained = editorNoSidebar.width - editorWithSidebar.width;
+  assert.ok(gained > sidebarBox.width * 0.4, `editor pane grows when sidebar hides (gained ${gained}px of ${sidebarBox.width}px)`);
+  assert.ok(
+    previewNoSidebar.width - previewWithSidebar.width > sidebarBox.width * 0.4,
+    'preview pane also grows when sidebar hides'
+  );
+  assert.ok(editorNoSidebar.x < 5 && previewNoSidebar.x + previewNoSidebar.width > viewWidth - 6, 'panes span the full window');
+  const showSidebar = page.locator('.topbar .sidebar-show-btn');
+  assert.equal(await showSidebar.getAttribute('aria-label'), 'Show sidebar');
+  await screenshot(page, '04c-sidebar-collapsed');
+  await showSidebar.click();
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 1), { label: 'sidebar restored' });
+  assert.equal(await page.locator('.app-shell.sidebar-collapsed').count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '0');
+  const editorRestored = await page.locator('.pane-editor').boundingBox();
+  assert.ok(Math.abs(editorRestored.width - editorWithSidebar.width) < 2, 'editor width restores with the sidebar');
+  // ⌘\ toggles the sidebar from the keyboard (also the View → Toggle Sidebar accelerator).
+  await page.locator('.topbar-date').click();
+  await page.keyboard.press('Meta+Backslash');
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 0), { label: 'sidebar hidden by shortcut' });
+  assert.equal(await page.locator('.app-shell.sidebar-collapsed').count(), 1);
+  await page.keyboard.press('Meta+Backslash');
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 1), { label: 'sidebar shown by shortcut' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '0');
+  log('navigation sidebar hides via button/⌘\\ so editor + preview go full width, and restores again');
+
   // Switching posts flushes pending edits first.
   await page.locator('.cm-content').click();
   await page.keyboard.press('Meta+ArrowDown');
@@ -631,6 +669,17 @@ try {
   await screenshot(page, '06b-app-zh-dark');
   log('appearance & language: dark theme and Chinese UI apply instantly');
 
+  // Sidebar controls are translated; leave the sidebar hidden to check it survives a relaunch.
+  assert.equal(await page.locator('.sidebar-collapse-btn').getAttribute('aria-label'), '收起侧栏');
+  assert.equal(await page.locator('.sidebar-collapse-btn').getAttribute('title'), '收起侧栏');
+  await page.locator('.sidebar-collapse-btn').click();
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 0), { label: 'sidebar hidden in Chinese UI' });
+  assert.equal(await page.locator('.topbar .sidebar-show-btn').getAttribute('aria-label'), '显示侧栏');
+  assert.equal(await page.locator('.topbar .sidebar-show-btn').getAttribute('title'), '显示侧栏');
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '1');
+  await page.waitForTimeout(200);
+  await screenshot(page, '06b2-sidebar-collapsed-zh-dark');
+
   // Relaunch with the same user data: language and theme are restored before paint.
   await app.close();
   ({ instance: app, win: page } = await launchApp());
@@ -640,11 +689,18 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.themeChoice), 'dark');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), 'zh', 'Chinese language restored on relaunch');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
-  assert.equal(await page.locator('.new-entry-btn span').innerText(), '写今天的文章');
+  assert.equal(await page.locator('.sidebar').count(), 0, 'hidden sidebar stays hidden after relaunch');
+  assert.equal(await page.locator('.app-shell.sidebar-collapsed').count(), 1);
+  assert.equal(await page.locator('.topbar .sidebar-show-btn').getAttribute('aria-label'), '显示侧栏');
   assert.deepEqual(await page.locator('.view-switch button').allInnerTexts(), ['分屏', '写作', '预览']);
   await page.waitForTimeout(300);
   await screenshot(page, '06c-relaunch-zh-dark');
-  log('language and theme persist across app relaunch');
+  await page.locator('.topbar .sidebar-show-btn').click();
+  await waitFor(() => page.locator('.sidebar').count().then((n) => n === 1), { label: 'sidebar restored after relaunch' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('daily-sidebar-collapsed')), '0');
+  assert.equal(await page.locator('.new-entry-btn span').innerText(), '写今天的文章');
+  assert.equal(await page.locator('.sidebar-brand-count').innerText(), '5 篇');
+  log('language, theme and the hidden sidebar persist across app relaunch');
 
   // Site language controls the website's default interface language.
   await page.locator('.sidebar-settings-btn').click();

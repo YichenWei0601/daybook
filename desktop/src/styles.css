@@ -229,6 +229,16 @@ input[type="search"]::-webkit-search-decoration {
   background: var(--paper);
 }
 
+/* Hide the navigation sidebar so writing + preview get the full window. */
+.app-shell.sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Leave room for the macOS traffic lights at the top-left of the window. */
+.app-shell.sidebar-collapsed .topbar {
+  padding-left: 86px;
+}
+
 /* ---------- Sidebar ---------- */
 
 .sidebar {
@@ -245,9 +255,42 @@ input[type="search"]::-webkit-search-decoration {
 
 .sidebar-brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.sidebar-brand-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sidebar-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-collapse-btn:hover {
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+
+.sidebar-collapse-btn:focus-visible,
+.sidebar-show-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .sidebar-brand-name {
@@ -642,11 +685,24 @@ input[type="search"]::-webkit-search-decoration {
 /* ---------- Workspace, topbar, document head ---------- */
 
 .workspace {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--paper);
+}
+
+/* Reveal button shown in the topbar once the sidebar is hidden. */
+.sidebar-show-btn {
+  flex-shrink: 0;
+}
+
+.sidebar-show-floating {
+  position: absolute;
+  top: 12px;
+  left: 86px;
+  z-index: 10;
 }
 
 .topbar {

@@ -571,6 +571,8 @@ function buildMenu(): void {
       { label: m('menu.write'), click: () => sendMenuAction('view-write') },
       { label: m('menu.preview'), click: () => sendMenuAction('view-preview') },
       { type: 'separator' },
+      { label: m('menu.toggleSidebar'), accelerator: 'CmdOrCtrl+\\', click: () => sendMenuAction('toggle-sidebar') },
+      { type: 'separator' },
       { role: 'resetZoom', label: m('menu.actualSize') },
       { role: 'zoomIn', label: m('menu.zoomIn') },
       { role: 'zoomOut', label: m('menu.zoomOut') },

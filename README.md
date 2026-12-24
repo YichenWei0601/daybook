@@ -108,6 +108,7 @@ App 直接调用本机的 `git` 命令完成推送（禁用交互式提示）。
 ### 工作区
 
 - **左侧栏**：品牌标题、写/打开今天按钮、搜索框（Search entries）、按月份分组的日志列表（草稿带 Draft 小标）、底部 Git 状态与 Settings 入口。
+- **隐藏 / 显示侧栏**：点侧栏右上角（文章数旁边）的 **收起侧栏** 按钮，或按 `⌘\`（菜单 View → Toggle Sidebar / 显示 / 隐藏侧栏），可以把整个左侧导航栏收到左边隐藏起来，写作区 + 预览区随即占满整个窗口（Split 视图下两栏各自变宽）；隐藏后顶栏最左侧会出现 **显示侧栏** 按钮（预览/写作视图同样可用），点一下或在空工作区点击左上角的同名浮动按钮即可恢复。隐藏状态保存在 `localStorage` 的 `daily-sidebar-collapsed`，重启后保留。
 - **Write today's entry / Open today's entry**：`⌘N` 创建或打开 `content/posts/YYYY-MM-DD.md`。
 - **顶栏**：日期与保存状态（点击即保存，`⌘S`）、视图切换（Split / Write / Preview）、Local preview（`⌘⇧P`）、Publish（`⌘⇧U`）、线上站点图标（配置好仓库后出现）。
 - **日志信息区**：标题（Title…）、Weather、Mood、Place、标签（回车或逗号确认），以及 Public / Draft 开关。草稿只保存在本地和仓库里，不会出现在公开网站上；本地预览里仍可看到。最右侧是 **Delete / 删除** 按钮，见下文「删除日志」。
@@ -137,12 +138,13 @@ App 直接调用本机的 `git` 命令完成推送（禁用交互式提示）。
 | `⌘S` | 立即保存 |
 | `⌘⇧U` | Publish（提交并推送到 GitHub） |
 | `⌘⇧P` | 在浏览器打开本地预览 |
+| `⌘\` | 隐藏 / 显示侧栏 |
 | `⌘,` | 打开 Settings |
 | `⌘B` / `⌘I` | 加粗 / 斜体 |
 | `⌘K` | 插入链接 |
 | `⌘⇧X` | 删除线 |
 
-其他格式（Heading、Highlight、Quote、Inline code、Code block、Bullet/Numbered/Task list、Divider、Insert image）在编辑器上方的工具栏里；菜单栏的 View 菜单可以切换三种视图和缩放。
+其他格式（Heading、Highlight、Quote、Inline code、Code block、Bullet/Numbered/Task list、Divider、Insert image）在编辑器上方的工具栏里；菜单栏的 View 菜单可以切换三种视图、隐藏/显示侧栏和缩放。
 
 ### 日志文件格式
 
@@ -307,7 +309,7 @@ npm run build:app && node tests/e2e-app.mjs
 node tests/site-browser.mjs
 ```
 
-端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、分屏分隔线拖动/双击复位/键盘微调、编辑栏收起与恢复、预览双击跳转源码（段落/标题/代码块，以及 Preview 视图下先恢复再跳转）、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓、界面语言（English / 简体中文）与主题（Light / Dark / System）切换及重启后恢复、站点语言写入 `site.json`、KaTeX 公式在网站与 App 预览中的渲染和字体加载（`\(...\)`、`$...$`、`\[...\]`、`$$...$$`）。
+端到端测试覆盖：自动保存与元信息、实时预览、格式工具栏、粘贴图片、搜索、视图切换、分屏分隔线拖动/双击复位/键盘微调、编辑栏收起与恢复、侧栏隐藏/显示（按钮、`⌘\` 快捷键、写作区变宽及重启后恢复）、预览双击跳转源码（段落/标题/代码块，以及 Preview 视图下先恢复再跳转）、切换文章前落盘、本地预览、设置校验、首次全量推送、后续只提交 `content/`、非快进时 `pull --rebase` 恢复、站点信息、线上站点按钮、删除到废纸篓、界面语言（English / 简体中文）与主题（Light / Dark / System）切换及重启后恢复、站点语言写入 `site.json`、KaTeX 公式在网站与 App 预览中的渲染和字体加载（`\(...\)`、`$...$`、`\[...\]`、`$$...$$`）。
 
 网站与端到端测试使用 `tests/fixtures/content/` 里的示例日志（临时复制到测试目录），不会改动你的 `content/`。
 

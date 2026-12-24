@@ -473,6 +473,8 @@ const APP_STRINGS_BY_LANG = {
       noContent: 'No content yet',
       openSettings: 'Open Settings',
       settings: 'Settings',
+      collapse: 'Collapse sidebar',
+      show: 'Show sidebar',
       git: {
         notRepo: 'Git not initialized',
         noRemote: 'GitHub not connected',
@@ -572,6 +574,7 @@ const APP_STRINGS_BY_LANG = {
       splitView: 'Split View',
       write: 'Write',
       preview: 'Preview',
+      toggleSidebar: 'Toggle Sidebar',
       actualSize: 'Actual Size',
       zoomIn: 'Zoom In',
       zoomOut: 'Zoom Out',
@@ -800,6 +803,8 @@ const APP_STRINGS_BY_LANG = {
       noContent: '暂无内容',
       openSettings: '打开设置',
       settings: '设置',
+      collapse: '收起侧栏',
+      show: '显示侧栏',
       git: {
         notRepo: '尚未初始化 Git',
         noRemote: '尚未连接 GitHub',
@@ -899,6 +904,7 @@ const APP_STRINGS_BY_LANG = {
       splitView: '分屏视图',
       write: '写作',
       preview: '预览',
+      toggleSidebar: '显示 / 隐藏侧栏',
       actualSize: '实际大小',
       zoomIn: '放大',
       zoomOut: '缩小',

@@ -211,6 +211,13 @@ export default function App() {
     return 'split';
   });
   const [search, setSearch] = useState('');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('daily-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [splitRatio, setSplitRatio] = useState<number>(initialSplitRatio);
   const [resizing, setResizing] = useState(false);
 
@@ -573,6 +580,19 @@ export default function App() {
       /* ignore */
     }
   }, []);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((value) => !value);
+  }, []);
+
+  // Remember whether the navigation sidebar is hidden, across restarts.
+  useEffect(() => {
+    try {
+      localStorage.setItem('daily-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarCollapsed]);
 
   // Persist the split ratio once a drag has settled.
   useEffect(() => {
@@ -943,6 +963,7 @@ export default function App() {
     openLocal: handleOpenLocal,
     openSettings: () => openSettings(),
     changeView,
+    toggleSidebar,
   });
   actionsRef.current = {
     newToday: handleNewToday,
@@ -951,6 +972,7 @@ export default function App() {
     openLocal: handleOpenLocal,
     openSettings: () => openSettings(),
     changeView,
+    toggleSidebar,
   };
 
   useEffect(() => {
@@ -964,6 +986,7 @@ export default function App() {
       else if (action === 'view-split') actions.changeView('split');
       else if (action === 'view-write') actions.changeView('write');
       else if (action === 'view-preview') actions.changeView('preview');
+      else if (action === 'toggle-sidebar') actions.toggleSidebar();
       else if (action === 'reveal') void window.daily.revealRepo();
     });
     return unsubscribe;
@@ -982,6 +1005,9 @@ export default function App() {
       } else if (key === 'u' && event.shiftKey) {
         event.preventDefault();
         void actionsRef.current.upload();
+      } else if (key === '\\') {
+        event.preventDefault();
+        actionsRef.current.toggleSidebar();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1102,24 +1128,38 @@ export default function App() {
             : t('topbar.saved');
 
   return (
-    <div className="app-shell">
-      <Sidebar
-        config={appState.config}
-        posts={appState.posts}
-        git={appState.git}
-        activeSlug={activeSlug}
-        search={search}
-        onSearchChange={setSearch}
-        onSelect={(slug) => void handleSelectPost(slug)}
-        onNewToday={() => void handleNewToday()}
-        onOpenSettings={() => openSettings()}
-      />
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      {sidebarCollapsed ? null : (
+        <Sidebar
+          config={appState.config}
+          posts={appState.posts}
+          git={appState.git}
+          activeSlug={activeSlug}
+          search={search}
+          onSearchChange={setSearch}
+          onSelect={(slug) => void handleSelectPost(slug)}
+          onNewToday={() => void handleNewToday()}
+          onOpenSettings={() => openSettings()}
+          onToggle={toggleSidebar}
+        />
+      )}
 
       <div className="workspace">
         {hasDoc && meta && parts ? (
           <>
             <header className="topbar">
               <div className="topbar-left">
+                {sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    className="topbar-ghost icon-only sidebar-show-btn"
+                    onClick={toggleSidebar}
+                    title={t('sidebar.show')}
+                    aria-label={t('sidebar.show')}
+                  >
+                    <PanelLeftOpen size={16} />
+                  </button>
+                ) : null}
                 <span className="topbar-date">
                   <CalendarDays size={15} />
                   <span>
@@ -1447,37 +1487,50 @@ export default function App() {
             </div>
           </>
         ) : (
-          <div className="empty-workspace">
-            {today ? (
-              <div className="empty-date-card" aria-hidden="true">
-                <div className="empty-day">{today.dayPadded}</div>
-                <div className="empty-date-foot">
-                  <span>{today.weekday}</span>
-                  <span>{formatMonthYearShort(todayString(), lang)}</span>
-                </div>
-              </div>
-            ) : null}
-            <div className="empty-copy">
-              <p className="hero-kicker">
-                {t('empty.kicker', {
-                  weekday: today?.weekday || '',
-                  date: formatDate(todayString(), lang),
-                  day: dayOfYear(todayString()),
-                  total: daysInYear(today?.year || new Date().getFullYear()),
-                })}
-              </p>
-              <h1>{t('empty.title')}</h1>
-              <p>{appState.posts.length === 0 ? t('empty.descNoPosts') : t('empty.descPick')}</p>
+          <>
+            {sidebarCollapsed ? (
               <button
                 type="button"
-                className="new-entry-btn empty-cta"
-                onClick={() => void handleNewToday()}
+                className="topbar-ghost icon-only sidebar-show-btn sidebar-show-floating"
+                onClick={toggleSidebar}
+                title={t('sidebar.show')}
+                aria-label={t('sidebar.show')}
               >
-                <PenLine size={16} />
-                <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
+                <PanelLeftOpen size={16} />
               </button>
+            ) : null}
+            <div className="empty-workspace">
+              {today ? (
+                <div className="empty-date-card" aria-hidden="true">
+                  <div className="empty-day">{today.dayPadded}</div>
+                  <div className="empty-date-foot">
+                    <span>{today.weekday}</span>
+                    <span>{formatMonthYearShort(todayString(), lang)}</span>
+                  </div>
+                </div>
+              ) : null}
+              <div className="empty-copy">
+                <p className="hero-kicker">
+                  {t('empty.kicker', {
+                    weekday: today?.weekday || '',
+                    date: formatDate(todayString(), lang),
+                    day: dayOfYear(todayString()),
+                    total: daysInYear(today?.year || new Date().getFullYear()),
+                  })}
+                </p>
+                <h1>{t('empty.title')}</h1>
+                <p>{appState.posts.length === 0 ? t('empty.descNoPosts') : t('empty.descPick')}</p>
+                <button
+                  type="button"
+                  className="new-entry-btn empty-cta"
+                  onClick={() => void handleNewToday()}
+                >
+                  <PenLine size={16} />
+                  <span>{todayExists ? t('empty.openToday') : t('empty.writeToday')}</span>
+                </button>
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 

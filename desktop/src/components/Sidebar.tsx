@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { GitBranch, PenLine, Search, Settings, X } from 'lucide-react';
+import { GitBranch, PanelLeftClose, PenLine, Search, Settings, X } from 'lucide-react';
 import type { GitState, PostMeta, SiteConfig } from '../../shared/types';
 import { dateParts, displayTitle, formatMonthYear, groupByMonth, todayString } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
@@ -14,6 +14,7 @@ interface SidebarProps {
   onSelect: (slug: string) => void;
   onNewToday: () => void;
   onOpenSettings: () => void;
+  onToggle: () => void;
 }
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
@@ -39,6 +40,7 @@ export function Sidebar({
   onSelect,
   onNewToday,
   onOpenSettings,
+  onToggle,
 }: SidebarProps) {
   const { lang, t, tp } = usePrefs();
   const todaySlug = todayString();
@@ -61,7 +63,18 @@ export function Sidebar({
       <div className="sidebar-top">
         <div className="sidebar-brand">
           <span className="sidebar-brand-name">{config.title || 'Daybook'}</span>
-          <span className="sidebar-brand-count">{tp('counts.entries', posts.length)}</span>
+          <div className="sidebar-brand-tools">
+            <span className="sidebar-brand-count">{tp('counts.entries', posts.length)}</span>
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={onToggle}
+              title={t('sidebar.collapse')}
+              aria-label={t('sidebar.collapse')}
+            >
+              <PanelLeftClose size={15} />
+            </button>
+          </div>
         </div>
       </div>
 
